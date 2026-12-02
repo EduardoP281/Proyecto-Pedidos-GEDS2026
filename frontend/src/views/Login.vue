@@ -1,9 +1,11 @@
 <script setup>
-import { ref, computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, computed, onMounted } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
+import { validateEmail, validatePassword } from '../utils/validators';
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 
 const email = ref('');
@@ -11,6 +13,17 @@ const password = ref('');
 const rememberMe = ref(false);
 const showPassword = ref(false);
 const errorMessage = ref('');
+const successMessage = ref('');
+
+const touched = ref({
+  email: false,
+  password: false,
+});
+
+const fieldErrors = computed(() => ({
+  email: touched.value.email ? validateEmail(email.value, { strict: false }) : '',
+  password: touched.value.password ? validatePassword(password.value, { isLogin: true }) : '',
+}));
 
 const passwordFieldType = computed(() => (showPassword.value ? 'text' : 'password'));
 const passwordIcon = computed(() => (showPassword.value ? 'visibility_off' : 'visibility'));
@@ -19,151 +32,206 @@ const togglePassword = () => {
   showPassword.value = !showPassword.value;
 };
 
+onMounted(() => {
+  const remembered = localStorage.getItem('remembered_email');
+  if (remembered) {
+    email.value = remembered;
+    rememberMe.value = true;
+  }
+  if (route.query.registered === '1') {
+    successMessage.value = 'Cuenta creada correctamente. Ahora puedes iniciar sesión.';
+    if (typeof route.query.email === 'string' && route.query.email) {
+      email.value = route.query.email;
+    }
+  }
+});
+
 const handleLogin = async () => {
   errorMessage.value = '';
+  touched.value.email = true;
+  touched.value.password = true;
+
+  const emailErr = validateEmail(email.value, { strict: false });
+  const passErr = validatePassword(password.value, { isLogin: true });
+
+  if (emailErr || passErr) {
+    errorMessage.value = emailErr || passErr;
+    return;
+  }
+
   try {
     await authStore.login({
-      email: email.value,
+      email: email.value.trim().toLowerCase(),
       password: password.value,
     });
 
-    const roleId = authStore.user?.role_id;
+    if (rememberMe.value) {
+      localStorage.setItem('remembered_email', email.value.trim().toLowerCase());
+    } else {
+      localStorage.removeItem('remembered_email');
+    }
+
+    const roleId = Number(authStore.user?.role_id);
     const redirectPath =
-      roleId === 2 ? '/admin' :
-      roleId === 3 ? '/admin/orders' :
-      '/catalog';
+      roleId === 2 ? '/admin' : roleId === 3 ? '/repartidor' : '/catalog';
 
     router.push(redirectPath);
   } catch (error) {
-    errorMessage.value = error.message;
+    errorMessage.value = error.message || 'No se pudo iniciar sesión. Verifica tus credenciales.';
   }
 };
 </script>
 
 <template>
-  <div class="bg-surface text-on-surface font-body-md min-h-screen flex flex-col">
-    <header class="bg-surface border-b border-outline-variant w-full">
-      <div class="flex justify-between items-center w-full px-margin-mobile md:px-margin-desktop max-w-7xl mx-auto h-16">
+  <div class="min-h-screen bg-gradient-to-br from-surface via-surface-container-low to-surface-container flex flex-col font-body-md">
+    <header class="w-full border-b border-outline-variant/40 bg-surface-container-lowest/80 backdrop-blur-sm">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+        <router-link to="/catalog" class="flex items-center gap-2.5 text-on-surface font-bold text-lg">
+          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-on-primary shadow-xs">
+            <span class="material-symbols-outlined text-xl">local_shipping</span>
+          </div>
+          <span>Pedidos GEDS</span>
+        </router-link>
+
         <div class="flex items-center gap-3">
+          <router-link
+            to="/catalog"
+            class="text-xs sm:text-sm font-semibold text-on-surface-variant hover:text-primary transition"
+          >
+            Ver catálogo
+          </router-link>
+          <router-link
+            to="/register"
+            class="rounded-xl bg-primary-fixed px-3.5 py-2 text-xs sm:text-sm font-bold text-on-primary-fixed hover:bg-primary-fixed-dim transition"
+          >
+            Crear cuenta
+          </router-link>
         </div>
       </div>
     </header>
 
-    <main class="flex-grow flex items-center justify-center p-margin-mobile md:p-margin-desktop">
-      <div class="w-full max-w-[440px] bg-surface-container-lowest rounded-xl border border-outline-variant p-8 md:p-10 shadow-md">
-        <div class="text-center mb-8 flex flex-col items-center">
-          <div class="w-16 h-16 bg-surface-container rounded-xl flex items-center justify-center mb-6">
-            <span class="material-symbols-outlined text-primary text-4xl" data-weight="fill" style="font-variation-settings: 'FILL' 1;">
-              local_shipping
+    <main class="flex-grow flex items-center justify-center p-4 sm:p-8">
+      <div class="w-full max-w-[460px] bg-surface-container-lowest rounded-2xl border border-outline-variant/50 p-7 sm:p-10 shadow-lg">
+        <div class="text-center mb-7 flex flex-col items-center">
+          <div class="w-14 h-14 bg-primary-fixed text-primary rounded-2xl flex items-center justify-center mb-4">
+            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">
+              lock_open
             </span>
           </div>
-          <h1 class="font-headline-lg-mobile text-headline-lg-mobile md:font-headline-lg md:text-headline-lg text-on-surface">
+          <h1 class="text-2xl sm:text-3xl font-bold text-on-surface tracking-tight">
             Iniciar Sesión
           </h1>
-          <p class="font-body-md text-body-md text-on-surface-variant mt-2">
-            Bienvenido al Sistema de Gestión de Pedidos
+          <p class="text-sm text-on-surface-variant mt-1.5">
+            Accede para realizar pedidos y seguir tus entregas en tiempo real
           </p>
         </div>
 
-        <!-- Alerta de Error -->
-        <div v-if="errorMessage" class="mb-4 p-3 bg-red-100 border border-red-300 text-red-700 text-sm rounded-xl">
-          {{ errorMessage }}
+        <div v-if="successMessage" class="mb-4 flex items-center gap-2 rounded-xl border border-secondary/30 bg-secondary-container/70 p-3 text-xs sm:text-sm font-medium text-on-secondary-container">
+          <span class="material-symbols-outlined text-lg shrink-0">check_circle</span>
+          <span>{{ successMessage }}</span>
         </div>
 
-        <form @submit.prevent="handleLogin" class="space-y-6">
+        <div v-if="errorMessage" class="mb-4 flex items-center gap-2 rounded-xl border border-error/30 bg-error-container p-3 text-xs sm:text-sm font-medium text-on-error-container">
+          <span class="material-symbols-outlined text-lg shrink-0">error</span>
+          <span>{{ errorMessage }}</span>
+        </div>
+
+        <form @submit.prevent="handleLogin" novalidate class="space-y-5">
           <div>
-            <label class="font-label-md text-label-md text-on-surface-variant block mb-2" for="email">
+            <label class="text-xs font-semibold uppercase tracking-wide text-on-surface-variant block mb-1.5" for="email">
               Correo Electrónico
             </label>
             <div class="relative">
-              <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <span class="material-symbols-outlined text-outline">
-                  mail
-                </span>
+              <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                <span class="material-symbols-outlined text-outline text-xl">mail</span>
               </div>
               <input
-                v-model="email"
-                class="block w-full pl-10 px-4 py-3 bg-surface-container-lowest border border-outline-variant rounded-xl text-on-surface font-body-md placeholder:text-outline focus:outline-none focus:border-primary focus:ring focus:ring-primary/20 transition-all"
                 id="email"
+                v-model="email"
                 name="email"
-                placeholder="usuario@devsoft.com"
-                required
                 type="email"
+                autocomplete="email"
+                placeholder="nombre@dominio.com"
+                @blur="touched.email = true"
+                :class="[
+                  'block w-full pl-11 pr-4 py-3 bg-surface border rounded-xl text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 transition-all',
+                  fieldErrors.email
+                    ? 'border-error focus:border-error focus:ring-error/20'
+                    : 'border-outline-variant focus:border-primary focus:ring-primary/20',
+                ]"
               />
             </div>
+            <p v-if="fieldErrors.email" class="mt-1.5 text-xs font-medium text-error">
+              {{ fieldErrors.email }}
+            </p>
           </div>
 
           <div>
-            <label class="font-label-md text-label-md text-on-surface-variant block mb-2" for="password">
+            <label class="text-xs font-semibold uppercase tracking-wide text-on-surface-variant block mb-1.5" for="password">
               Contraseña
             </label>
             <div class="relative">
-              <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <span class="material-symbols-outlined text-outline">
-                  lock
-                </span>
+              <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                <span class="material-symbols-outlined text-outline text-xl">lock</span>
               </div>
               <input
-                v-model="password"
-                :type="passwordFieldType"
-                class="block w-full pl-10 pr-10 px-4 py-3 bg-surface-container-lowest border border-outline-variant rounded-xl text-on-surface font-body-md placeholder:text-outline focus:outline-none focus:border-primary focus:ring focus:ring-primary/20 transition-all"
                 id="password"
+                v-model="password"
                 name="password"
-                placeholder="••••••••"
-                required
+                :type="passwordFieldType"
+                autocomplete="current-password"
+                placeholder="Ingresa tu contraseña"
+                @blur="touched.password = true"
+                :class="[
+                  'block w-full pl-11 pr-11 py-3 bg-surface border rounded-xl text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 transition-all',
+                  fieldErrors.password
+                    ? 'border-error focus:border-error focus:ring-error/20'
+                    : 'border-outline-variant focus:border-primary focus:ring-primary/20',
+                ]"
               />
               <button
-                aria-label="Toggle password visibility"
-                class="absolute inset-y-0 right-0 pr-3 flex items-center text-outline hover:text-on-surface transition-colors focus:outline-none cursor-pointer"
-                @click="togglePassword"
                 type="button"
+                aria-label="Mostrar u ocultar contraseña"
+                @click="togglePassword"
+                class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-outline hover:text-on-surface transition-colors cursor-pointer"
               >
-                <span class="material-symbols-outlined">
-                  {{ passwordIcon }}
-                </span>
+                <span class="material-symbols-outlined text-xl">{{ passwordIcon }}</span>
               </button>
             </div>
+            <p v-if="fieldErrors.password" class="mt-1.5 text-xs font-medium text-error">
+              {{ fieldErrors.password }}
+            </p>
           </div>
 
-          <div class="flex items-center justify-between mt-4">
-            <div class="flex items-center">
+          <div class="flex items-center justify-between">
+            <label class="inline-flex items-center gap-2 text-xs sm:text-sm text-on-surface-variant cursor-pointer">
               <input
                 v-model="rememberMe"
-                class="h-4 w-4 text-primary bg-surface-container-lowest border-outline-variant rounded focus:ring-primary focus:ring-offset-surface"
-                id="remember-me"
-                name="remember-me"
                 type="checkbox"
+                class="h-4 w-4 rounded border-outline-variant text-primary focus:ring-primary"
               />
-              <label class="ml-2 block font-body-sm text-body-sm text-on-surface-variant" for="remember-me">
-                Recordarme
-              </label>
-            </div>
-            <div class="text-sm">
-              <a class="font-label-sm text-label-sm text-primary hover:text-on-primary-fixed-variant transition-colors hover:underline" href="#">
-                ¿Olvidaste tu contraseña?
-              </a>
-            </div>
+              Recordar mi correo
+            </label>
           </div>
 
-          <div class="pt-2">
-            <button
-              :disabled="authStore.loading"
-              class="w-full flex justify-center py-3 px-4 border border-transparent rounded-xl shadow-sm font-label-md text-label-md font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary cursor-pointer"
-              type="submit"
-            >
-              {{ authStore.loading ? 'Ingresando...' : 'Iniciar Sesión' }}
-            </button>
-          </div>
+          <button
+            type="submit"
+            :disabled="authStore.loading"
+            class="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl shadow-sm text-sm font-bold text-on-primary bg-primary hover:bg-primary-container disabled:opacity-50 transition cursor-pointer"
+          >
+            <span class="material-symbols-outlined text-lg">login</span>
+            {{ authStore.loading ? 'Validando acceso...' : 'Iniciar Sesión' }}
+          </button>
         </form>
 
-        <div class="mt-8 text-center">
-          <p class="font-body-sm text-body-sm text-on-surface-variant">
-            ¿No tienes cuenta?
+        <div class="mt-7 pt-5 border-t border-outline-variant/30 text-center">
+          <p class="text-sm text-on-surface-variant">
+            ¿Aún no tienes cuenta?
             <router-link
               to="/register"
-              class="font-label-md text-label-md font-semibold text-primary hover:text-on-primary-fixed-variant transition-colors hover:underline"
+              class="font-bold text-primary hover:underline ml-1"
             >
-              Regístrate
+              Regístrate aquí
             </router-link>
           </p>
         </div>

@@ -1,11 +1,13 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, watch, onMounted } from 'vue';
 import { ordersService } from '../services/orders';
+import { useNotificationsStore } from '../stores/notifications';
+
+const notifications = useNotificationsStore();
 
 const orders = ref([]);
 const loading = ref(false);
 
-// RF-06: Máquina de estados estricta en el frontend
 const transicionesValidas = {
   CREADO: ['PAGADO', 'CANCELADO'],
   PAGADO: ['EN_PREPARACION', 'CANCELADO'],
@@ -19,7 +21,6 @@ const cargarOrdenes = async () => {
   loading.value = true;
   try {
     const res = await ordersService.getAllOrders();
-    // CORRECCIÓN: Extraer correctamente el arreglo de datos del Envelope Pattern
     orders.value = res.data?.data || res.data || [];
   } catch (err) {
     console.error(err);
@@ -33,17 +34,24 @@ const cambiarEstado = async (orderId, nuevoEstado) => {
     await ordersService.updateOrderStatus(orderId, nuevoEstado);
     await cargarOrdenes();
   } catch (err) {
-    // Manejo del error con Envelope Pattern
     alert(err.response?.data?.error?.message || err.message || 'Error al ejecutar transición de estado');
   }
 };
+
+watch(
+  () => notifications.lastOrderEvent,
+  (event) => {
+    if (!event) return;
+    cargarOrdenes();
+  }
+);
 
 onMounted(cargarOrdenes);
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto p-6">
-    <h1 class="text-3xl font-bold mb-6 text-slate-800">Monitoreo de Pedidos - Admin/Repartidor (RF-10)</h1>
+    <h1 class="text-2xl sm:text-3xl font-bold mb-6 text-slate-800">Monitoreo de Pedidos en Tiempo Real</h1>
 
     <div v-if="loading" class="text-center py-8 text-slate-500">Actualizando lista de pedidos...</div>
 
@@ -55,7 +63,7 @@ onMounted(cargarOrdenes);
             <th class="p-4">Dirección / Teléfono</th>
             <th class="p-4">Total</th>
             <th class="p-4">Estado Actual</th>
-            <th class="p-4">Transición Siguiente (Máquina de Estados)</th>
+            <th class="p-4">Transición Siguiente</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
@@ -63,11 +71,12 @@ onMounted(cargarOrdenes);
             <td class="p-4 font-bold text-slate-900">#{{ ord.id }}</td>
             <td class="p-4">
               <p class="font-medium text-slate-800">{{ ord.direccionEntrega || 'Sin dirección' }}</p>
-              <p class="text-xs text-slate-400">Tel: {{ ord.telefonoContacto || 'N/A' }}</p>
+              <p class="text-xs text-slate-400">Tel: {{ ord.telefonoContacto || 'Sin teléfono' }}</p>
             </td>
             <td class="p-4 font-bold text-slate-900">${{ Number(ord.total).toFixed(2) }}</td>
             <td class="p-4">
-              <span class="px-3 py-1.5 rounded-full text-xs font-bold border"
+              <span
+                class="px-3 py-1.5 rounded-full text-xs font-bold border"
                 :class="{
                   'bg-yellow-50 text-yellow-700 border-yellow-200': ord.estado === 'CREADO',
                   'bg-emerald-50 text-emerald-700 border-emerald-200': ord.estado === 'PAGADO',
@@ -75,7 +84,8 @@ onMounted(cargarOrdenes);
                   'bg-blue-50 text-blue-700 border-blue-200': ord.estado === 'EN_CAMINO',
                   'bg-slate-100 text-slate-600 border-slate-200': ord.estado === 'ENTREGADO',
                   'bg-red-50 text-red-700 border-red-200': ord.estado === 'CANCELADO',
-                }">
+                }"
+              >
                 {{ ord.estado }}
               </span>
             </td>

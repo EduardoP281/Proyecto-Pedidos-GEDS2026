@@ -1,11 +1,13 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useAuthStore } from '../stores/auth';
 import { useTelemetryStore } from '../stores/telemetry';
+import { useNotificationsStore } from '../stores/notifications';
 import { deliveryService, ALLOWED_TRANSITIONS } from '../services/delivery';
 
 const authStore = useAuthStore();
 const telemetry = useTelemetryStore();
+const notifications = useNotificationsStore();
 
 const orders = ref([]);
 const orderDetailsMap = ref({});
@@ -49,7 +51,7 @@ const fetchOrders = async (silent = false) => {
   actionError.value = '';
 
   try {
-    orders.value = await deliveryService.getOrders();
+    orders.value = await deliveryService.getOrders(authStore.user?.user_id);
     lastSyncAt.value = new Date().toLocaleTimeString();
   } catch (err) {
     actionError.value = err.message || 'No se pudieron sincronizar los pedidos.';
@@ -162,6 +164,14 @@ const statusBadgeStyle = (estado) => {
       return 'bg-surface-container text-on-surface-variant border-outline-variant';
   }
 };
+
+watch(
+  () => notifications.lastOrderEvent,
+  (event) => {
+    if (!event) return;
+    fetchOrders(true);
+  }
+);
 
 onMounted(() => {
   fetchOrders();

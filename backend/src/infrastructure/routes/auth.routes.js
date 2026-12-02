@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { register, login } from '../../adapters/controllers/AuthController.js';
+import { register, login, getProfile, updateProfile } from '../../adapters/controllers/AuthController.js';
 import { verifyToken } from '../middlewares/auth.middleware.js';
 
 const router = Router();
@@ -7,11 +7,7 @@ const router = Router();
 router.post('/register', register);
 router.post('/login', login);
 
-router.get('/perfil', verifyToken, (req, res) => {
-    res.json({ 
-        mensaje: '¡Acceso concedido a la ruta protegida!', 
-        usuario: req.user 
-    });
-});
+router.get('/perfil', verifyToken, getProfile);
+router.put('/perfil', verifyToken, updateProfile);
 
 export default router;

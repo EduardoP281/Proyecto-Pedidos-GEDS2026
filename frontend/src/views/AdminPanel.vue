@@ -1,11 +1,14 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import api from '../services/api';
 import { usersService } from '../services/users';
 import { ALLOWED_TRANSITIONS } from '../services/delivery';
 import { useTelemetryStore } from '../stores/telemetry';
+import { useNotificationsStore } from '../stores/notifications';
+import { validateCatalogText } from '../utils/validators';
 
 const telemetry = useTelemetryStore();
+const notifications = useNotificationsStore();
 
 const currentTab = ref('products');
 const products = ref([]);
@@ -178,6 +181,9 @@ const openCategoryModal = (cat = null) => {
 };
 
 const saveCategory = async () => {
+  const nameErr = validateCatalogText(categoryForm.value.name, 'El nombre de la categoría', 2);
+  if (nameErr) return alert(nameErr);
+
   try {
     if (editingCategory.value?.category_id) {
       await api.updateCategory(editingCategory.value.category_id, categoryForm.value);
@@ -214,6 +220,8 @@ const openProductModal = (product = null) => {
 };
 
 const saveProduct = async () => {
+  const nameErr = validateCatalogText(productForm.value.name, 'El nombre del producto', 2);
+  if (nameErr) return alert(nameErr);
   if (productForm.value.price <= 0) return alert('El precio debe ser mayor a 0');
   if (productForm.value.stock < 0) return alert('El stock debe ser mayor o igual a 0');
   if (!productForm.value.category_id) return alert('Debe seleccionar una categoría');
@@ -241,6 +249,14 @@ const deleteProduct = async (id) => {
     }
   }
 };
+
+watch(
+  () => notifications.lastOrderEvent,
+  (event) => {
+    if (!event) return;
+    loadData();
+  }
+);
 
 onMounted(() => {
   loadData();
@@ -551,7 +567,7 @@ onMounted(() => {
         <div v-if="usersUsingFallback" class="flex items-start gap-2.5 rounded-xl border border-tertiary-container/30 bg-tertiary-fixed p-3.5 text-xs text-on-tertiary-fixed-variant">
           <span class="material-symbols-outlined text-base shrink-0">info</span>
           <div>
-            <strong>Modo de respaldo activo:</strong> El endpoint <code>GET /api/users</code> aún no está expuesto en el backend. Los clientes mostrados se derivan en tiempo real de <code>/api/orders</code> y los repartidores son datos demo de referencia.
+            <strong>Sin acceso directo a <code>GET /api/users</code>:</strong> Mostrando únicamente los usuarios reales vinculados a pedidos registrados en <code>/api/orders</code>.
           </div>
         </div>
 
