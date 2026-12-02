@@ -1,20 +1,35 @@
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue';
+import { computed, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from './stores/auth';
+import { useTelemetryStore } from './stores/telemetry';
 import api from './services/api';
+import TelemetryDrawer from './components/TelemetryDrawer.vue';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const telemetry = useTelemetryStore();
 
-// Variables de estado
-const isApiConnected = ref(true);
 let pingInterval = null;
 
 // Lógica de interfaz basada en la ruta actual
 const showDashboard = computed(() => !['Login', 'Register'].includes(route.name));
-const userRole = computed(() => authStore.user?.role_id ?? null);
+const userRole = computed(() => (authStore.user?.role_id ? Number(authStore.user.role_id) : null));
+
+const isApiConnected = computed(() => telemetry.connectionStatus !== 'offline');
+
+const statusLabel = computed(() => {
+  if (telemetry.connectionStatus === 'online') return 'Online';
+  if (telemetry.connectionStatus === 'degraded') return 'Degradado';
+  return 'Offline';
+});
+
+const statusDotClass = computed(() => {
+  if (telemetry.connectionStatus === 'online') return 'bg-emerald-500';
+  if (telemetry.connectionStatus === 'degraded') return 'bg-amber-500';
+  return 'bg-red-500';
+});
 
 // Generador de iniciales (AD, JD, etc.)
 const userInitials = computed(() => {
@@ -26,13 +41,24 @@ const logout = () => {
   authStore.logout();
 };
 
-// Verificador de API
+// Verificador de API con medición de latencia para Telemetría
 const checkApiStatus = async () => {
+  const start = performance.now();
   try {
-    const res = await api.get('/products');
-    isApiConnected.value = res.status === 200;
-  } catch (error) {
-    isApiConnected.value = false;
+    const res = await api.get('/products', { skipTelemetry: true });
+    const latencyMs = performance.now() - start;
+    telemetry.setHealthStatus({
+      ok: res.status === 200,
+      latencyMs,
+      correlationId: res.headers?.['x-correlation-id'] || res.config?.metadata?.correlationId,
+    });
+  } catch (err) {
+    const latencyMs = performance.now() - start;
+    telemetry.setHealthStatus({
+      ok: false,
+      latencyMs,
+      correlationId: err?.correlationId,
+    });
   }
 };
 
@@ -59,9 +85,8 @@ const toggleRoleView = (viewPath) => {
 
   <!-- Vistas envueltas en el Dashboard -->
   <div v-else class="flex h-screen w-full bg-slate-50 overflow-hidden text-slate-800 font-sans">
-    
     <!-- SIDEBAR (Menú Lateral) -->
-    <aside class="w-64 flex flex-col justify-between border-r border-slate-200 bg-white shadow-sm z-10">
+    <aside class="hidden md:flex w-64 flex-col justify-between border-r border-slate-200 bg-white shadow-sm z-10">
       <div>
         <!-- Logo -->
         <div class="flex items-center gap-3 px-6 py-5 border-b border-slate-100">
@@ -74,11 +99,17 @@ const toggleRoleView = (viewPath) => {
         <!-- Usuario -->
         <div class="px-6 py-5 flex items-center gap-3">
           <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-            <span class="material-symbols-outlined">dashboard</span>
+            <span class="material-symbols-outlined">
+              {{ userRole === 3 ? 'two_wheeler' : 'dashboard' }}
+            </span>
           </div>
           <div class="leading-tight">
-            <p class="text-sm font-semibold text-slate-800">Panel Principal</p>
-            <p class="text-xs text-slate-500">Gestión de Tienda</p>
+            <p class="text-sm font-semibold text-slate-800">
+              {{ userRole === 2 ? 'Administración' : userRole === 3 ? 'Operación Moto' : 'Panel Principal' }}
+            </p>
+            <p class="text-xs text-slate-500">
+              {{ userRole === 3 ? 'Entregas en Ruta' : 'Gestión de Tienda' }}
+            </p>
           </div>
         </div>
 
@@ -94,7 +125,7 @@ const toggleRoleView = (viewPath) => {
             <router-link to="/catalog" class="nav-item">
               <span class="material-symbols-outlined text-lg">grid_view</span> Catálogo
             </router-link>
-            <router-link to="/cart" class="nav-item">
+            <router-link v-if="userRole === 1" to="/cart" class="nav-item">
               <span class="material-symbols-outlined text-lg">shopping_cart</span> Carrito
             </router-link>
             <router-link v-if="userRole === 1" to="/orders" class="nav-item">
@@ -110,69 +141,119 @@ const toggleRoleView = (viewPath) => {
               <span class="material-symbols-outlined text-lg">grid_view</span> Catálogo
             </router-link>
             <router-link to="/admin" class="nav-item" :class="{'router-link-exact-active': route.path === '/admin'}">
-              <span class="material-symbols-outlined text-lg">inventory_2</span> Inventario / Admin
+              <span class="material-symbols-outlined text-lg">inventory_2</span> Panel Admin
             </router-link>
             <router-link to="/admin/orders" class="nav-item">
               <span class="material-symbols-outlined text-lg">receipt_long</span> Pedidos (Admin)
             </router-link>
+            <button @click="telemetry.openDrawer()" class="nav-item w-full text-left">
+              <span class="material-symbols-outlined text-lg">monitoring</span> Telemetría
+            </button>
+          </template>
+
+          <template v-else-if="userRole === 3">
+            <router-link to="/repartidor" class="nav-item">
+              <span class="material-symbols-outlined text-lg">two_wheeler</span> Mis Entregas
+            </router-link>
+            <router-link to="/admin/orders" class="nav-item">
+              <span class="material-symbols-outlined text-lg">receipt_long</span> Monitor Global
+            </router-link>
+            <button @click="telemetry.openDrawer()" class="nav-item w-full text-left">
+              <span class="material-symbols-outlined text-lg">monitoring</span> Estado de Red
+            </button>
           </template>
         </nav>
       </div>
 
-      <!-- Pie del Sidebar (Estado de DB) -->
       <div class="border-t border-slate-200 p-4">
-        <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg">
-          <span class="material-symbols-outlined text-lg">description</span> Documentación
-        </a>
-        <div class="mt-2 flex items-center justify-between px-3 py-2 text-xs font-semibold text-slate-500">
+        <button
+          v-if="userRole === 2 || userRole === 3"
+          @click="telemetry.openDrawer()"
+          class="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition"
+        >
           <div class="flex items-center gap-2">
             <span class="relative flex h-2 w-2">
-              <span :class="isApiConnected ? 'bg-emerald-500' : 'bg-red-500'" class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"></span>
-              <span :class="isApiConnected ? 'bg-emerald-500' : 'bg-red-500'" class="relative inline-flex h-2 w-2 rounded-full"></span>
+              <span :class="statusDotClass" class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"></span>
+              <span :class="statusDotClass" class="relative inline-flex h-2 w-2 rounded-full"></span>
             </span>
-            Base de Datos
+            Disponibilidad
           </div>
-          <span class="uppercase tracking-wider">{{ isApiConnected ? 'Online' : 'Offline' }}</span>
+          <span class="uppercase tracking-wider">
+            {{ statusLabel }}
+            <span v-if="telemetry.lastLatencyMs !== null" class="text-[10px] text-slate-400">
+              · {{ telemetry.lastLatencyMs }}ms
+            </span>
+          </span>
+        </button>
+
+        <div v-else class="flex items-center justify-between px-3 py-2 text-xs font-semibold text-slate-500">
+          <div class="flex items-center gap-2">
+            <span class="relative flex h-2 w-2">
+              <span :class="statusDotClass" class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"></span>
+              <span :class="statusDotClass" class="relative inline-flex h-2 w-2 rounded-full"></span>
+            </span>
+            Servicio
+          </div>
+          <span class="uppercase tracking-wider">{{ statusLabel }}</span>
         </div>
       </div>
     </aside>
 
     <!-- ÁREA CENTRAL -->
     <div class="flex flex-1 flex-col overflow-hidden">
-      
       <!-- HEADER (Barra Superior) -->
-      <header class="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-6 shadow-sm z-10">
-        
+      <header class="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 shadow-sm z-10">
         <!-- Pestañas de ruta actual -->
-        <div class="flex items-center gap-6 text-sm font-medium text-slate-500">
-          <router-link to="/catalog" class="flex items-center gap-2 hover:text-blue-600 transition" :class="{'text-blue-600 font-semibold': route.path === '/catalog' || route.path === '/'}">
-            <span class="material-symbols-outlined text-lg">grid_view</span> Catálogo
+        <div class="flex items-center gap-4 sm:gap-6 text-sm font-medium text-slate-500">
+          <router-link v-if="userRole !== 3" to="/catalog" class="flex items-center gap-2 hover:text-blue-600 transition" :class="{'text-blue-600 font-semibold': route.path === '/catalog' || route.path === '/'}">
+            <span class="material-symbols-outlined text-lg">grid_view</span>
+            <span class="hidden sm:inline">Catálogo</span>
           </router-link>
           <router-link v-if="userRole === 2" to="/admin" class="flex items-center gap-2 hover:text-blue-600 transition" :class="{'text-blue-600 font-semibold': route.path.includes('/admin')}">
-            <span class="material-symbols-outlined text-lg">settings</span> Administración
+            <span class="material-symbols-outlined text-lg">settings</span>
+            <span class="hidden sm:inline">Administración</span>
+          </router-link>
+          <router-link v-if="userRole === 3" to="/repartidor" class="flex items-center gap-2 hover:text-blue-600 transition" :class="{'text-blue-600 font-semibold': route.path === '/repartidor'}">
+            <span class="material-symbols-outlined text-lg">two_wheeler</span>
+            <span>Repartidor</span>
           </router-link>
         </div>
 
         <!-- Controles Derechos -->
-        <div class="flex items-center gap-4">
-          <!-- Indicador API -->
-          <div class="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
-            <span :class="isApiConnected ? 'bg-emerald-500' : 'bg-red-500'" class="h-2 w-2 rounded-full"></span>
-            {{ isApiConnected ? 'API Conectada' : 'API Desconectada' }}
-          </div>
-          
-          <button v-if="userRole === 2" @click="router.push('/admin')" class="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-blue-700 transition">
+        <div class="flex items-center gap-3 sm:gap-4">
+          <button
+            @click="(userRole === 2 || userRole === 3) && telemetry.openDrawer()"
+            :class="[
+              'flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600 transition',
+              (userRole === 2 || userRole === 3) ? 'hover:bg-slate-100 cursor-pointer' : 'cursor-default',
+            ]"
+            title="Estado de conexión y telemetría"
+          >
+            <span :class="statusDotClass" class="h-2 w-2 rounded-full"></span>
+            <span>{{ statusLabel }}</span>
+            <span v-if="telemetry.lastLatencyMs !== null" class="hidden sm:inline text-slate-400">
+              ({{ telemetry.lastLatencyMs }} ms)
+            </span>
+            <span
+              v-if="(userRole === 2 || userRole === 3) && telemetry.recentErrorsCount > 0"
+              class="rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700"
+            >
+              {{ telemetry.recentErrorsCount }}
+            </span>
+          </button>
+
+          <button v-if="userRole === 2" @click="router.push('/admin')" class="hidden sm:inline-flex rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-blue-700 transition">
             + Nuevo Producto
           </button>
 
           <!-- Toggle de Vistas (Visual) - Solo visible para Admins -->
-          <div v-if="userRole === 2" class="flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+          <div v-if="userRole === 2" class="hidden lg:flex rounded-lg border border-slate-200 bg-slate-50 p-1">
             <button @click="toggleRoleView('/catalog')" :class="!route.path.includes('/admin') ? 'bg-white shadow text-slate-800' : 'text-slate-500'" class="rounded px-3 py-1 text-xs font-semibold transition">Cliente</button>
             <button @click="toggleRoleView('/admin')" :class="route.path.includes('/admin') ? 'bg-white shadow text-slate-800' : 'text-slate-500'" class="rounded px-3 py-1 text-xs font-semibold transition">Admin</button>
           </div>
 
           <!-- Usuario y Perfil -->
-          <div class="flex items-center gap-3 border-l border-slate-200 pl-4 text-slate-500">
+          <div class="flex items-center gap-3 border-l border-slate-200 pl-3 sm:pl-4 text-slate-500">
             <button v-if="userRole === 1" @click="router.push('/cart')" class="hover:text-blue-600 transition"><span class="material-symbols-outlined">shopping_cart</span></button>
             <div class="flex items-center gap-2 group cursor-pointer" @click="logout" title="Cerrar sesión">
               <div class="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700 group-hover:bg-red-100 group-hover:text-red-600 transition">
@@ -184,7 +265,7 @@ const toggleRoleView = (viewPath) => {
       </header>
 
       <!-- VISTA DINÁMICA -->
-      <main class="flex-1 overflow-auto p-6 relative">
+      <main class="flex-1 overflow-auto p-4 sm:p-6 relative">
         <router-view />
 
         <!-- Alerta Offline -->
@@ -195,8 +276,13 @@ const toggleRoleView = (viewPath) => {
           </div>
         </transition>
       </main>
-
     </div>
+
+    <TelemetryDrawer
+      :open="telemetry.drawerOpen"
+      :is-admin="userRole === 2"
+      @close="telemetry.closeDrawer()"
+    />
   </div>
 </template>
 

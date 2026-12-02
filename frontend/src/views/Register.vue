@@ -9,6 +9,7 @@ const authStore = useAuthStore();
 const fullname = ref('');
 const email = ref('');
 const phone = ref('');
+const roleId = ref(1);
 const password = ref('');
 const confirmPassword = ref('');
 const errorMessage = ref('');
@@ -23,10 +24,11 @@ const handleRegister = async () => {
 
   try {
     await authStore.register({
-      full_name: fullname.value,   
-      username: email.value,      
+      full_name: fullname.value,
+      username: email.value,
       email: email.value,
-      phone: phone.value,          
+      phone: phone.value,
+      role_id: Number(roleId.value),
       password: password.value,
     });
     router.push('/login');
@@ -119,6 +121,40 @@ const handleRegister = async () => {
                   required
                   type="tel"
                 />
+              </div>
+            </div>
+
+            <div>
+              <label class="block font-label-md text-label-md text-on-surface-variant mb-1">
+                Tipo de Cuenta
+              </label>
+              <div class="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  @click="roleId = 1"
+                  :class="[
+                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 px-3 text-sm font-semibold transition',
+                    roleId === 1
+                      ? 'border-primary bg-primary-fixed text-on-primary-fixed shadow-xs'
+                      : 'border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low',
+                  ]"
+                >
+                  <span class="material-symbols-outlined text-lg">person</span>
+                  Cliente
+                </button>
+                <button
+                  type="button"
+                  @click="roleId = 3"
+                  :class="[
+                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 px-3 text-sm font-semibold transition',
+                    roleId === 3
+                      ? 'border-primary bg-primary-fixed text-on-primary-fixed shadow-xs'
+                      : 'border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low',
+                  ]"
+                >
+                  <span class="material-symbols-outlined text-lg">two_wheeler</span>
+                  Moto / Repartidor
+                </button>
               </div>
             </div>
 

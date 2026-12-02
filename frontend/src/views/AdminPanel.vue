@@ -1,13 +1,30 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import api from '../services/api';
+import { usersService } from '../services/users';
+import { ALLOWED_TRANSITIONS } from '../services/delivery';
+import { useTelemetryStore } from '../stores/telemetry';
+
+const telemetry = useTelemetryStore();
 
 const currentTab = ref('products');
 const products = ref([]);
 const categories = ref([]);
-const orders = ref([]); 
+const orders = ref([]);
+const users = ref([]);
+const usersUsingFallback = ref(false);
+const loading = ref(false);
 
-// Estados para Modales
+const orderStatusFilter = ref('ALL');
+const orderSearchQuery = ref('');
+
+const showOrderDetailModal = ref(false);
+const selectedOrderDetail = ref(null);
+const loadingOrderDetail = ref(false);
+
+const userRoleFilter = ref('all');
+
+// Estados para Modales de Producto y Categoría
 const showProductModal = ref(false);
 const editingProduct = ref(null);
 const productForm = ref({ name: '', description: '', price: 0, stock: 0, category_id: '', image_url: '' });
@@ -18,29 +35,130 @@ const categoryForm = ref({ name: '', description: '' });
 
 // Cargar toda la información del servidor
 const loadData = async () => {
+  loading.value = true;
   try {
-    const catRes = await api.getCategories();
-    if (catRes?.status === 200 && catRes.data?.success) categories.value = catRes.data.data;
+    const [catRes, prodRes, ordRes] = await Promise.all([
+      api.getCategories(),
+      api.getProducts(),
+      api.getAllOrders(),
+    ]);
 
-    const prodRes = await api.getProducts();
-    if (prodRes?.status === 200 && prodRes.data?.success) products.value = prodRes.data.data;
+    if (catRes?.status === 200 && catRes.data?.success) categories.value = catRes.data.data || [];
+    if (prodRes?.status === 200 && prodRes.data?.success) products.value = prodRes.data.data || [];
+    if (ordRes?.status === 200 && ordRes.data?.success) {
+      orders.value = (ordRes.data.data || []).map((o) => ({
+        ...o,
+        id: o.id ?? o.order_id,
+        estado: (o.estado || o.status_name || 'CREADO').toUpperCase(),
+      }));
+    }
 
-    const ordRes = await api.getAllOrders();
-    if (ordRes?.status === 200 && ordRes.data?.success) orders.value = ordRes.data.data;
-  } catch(e) {
-    console.error("Error al cargar datos:", e);
+    const usersResult = await usersService.getUsersSummary(orders.value);
+    users.value = usersResult.users;
+    usersUsingFallback.value = usersResult.usingFallback;
+  } catch (e) {
+    console.error('Error al cargar datos:', e);
+  } finally {
+    loading.value = false;
   }
 };
+
+const kpis = computed(() => {
+  const totalOrders = orders.value.length;
+  const activeOrders = orders.value.filter((o) =>
+    ['CREADO', 'PAGADO', 'EN_PREPARACION', 'EN_CAMINO'].includes(o.estado)
+  ).length;
+  const inTransitOrders = orders.value.filter((o) => o.estado === 'EN_CAMINO').length;
+  const deliveredOrders = orders.value.filter((o) => o.estado === 'ENTREGADO').length;
+  const cancelledOrders = orders.value.filter((o) => o.estado === 'CANCELADO').length;
+
+  const nonCancelled = orders.value.filter((o) => o.estado !== 'CANCELADO');
+  const totalRevenue = nonCancelled.reduce((sum, o) => sum + Number(o.total || 0), 0);
+  const totalSubtotal = nonCancelled.reduce((sum, o) => sum + Number(o.subtotal || 0), 0);
+  const totalVat = Math.max(0, totalRevenue - totalSubtotal);
+
+  const deliveryRate = totalOrders > 0 ? Math.round((deliveredOrders / totalOrders) * 100) : 0;
+
+  return {
+    totalOrders,
+    activeOrders,
+    inTransitOrders,
+    deliveredOrders,
+    cancelledOrders,
+    totalRevenue,
+    totalVat,
+    deliveryRate,
+  };
+});
+
+const statusBreakdown = computed(() => {
+  const statuses = ['CREADO', 'PAGADO', 'EN_PREPARACION', 'EN_CAMINO', 'ENTREGADO', 'CANCELADO'];
+  const total = orders.value.length || 1;
+  return statuses.map((status) => {
+    const count = orders.value.filter((o) => o.estado === status).length;
+    return {
+      status,
+      count,
+      percent: Math.round((count / total) * 100),
+    };
+  });
+});
+
+const filteredOrders = computed(() => {
+  const q = orderSearchQuery.value.trim().toLowerCase();
+  return orders.value.filter((ord) => {
+    if (orderStatusFilter.value !== 'ALL' && ord.estado !== orderStatusFilter.value) {
+      return false;
+    }
+    if (!q) return true;
+    return `#${ord.id} ${ord.customer_name || ''} ${ord.direccionEntrega || ''} ${ord.telefonoContacto || ''}`
+      .toLowerCase()
+      .includes(q);
+  });
+});
+
+const filteredUsers = computed(() => {
+  if (userRoleFilter.value === 'all') return users.value;
+  if (userRoleFilter.value === 'client') return users.value.filter((u) => Number(u.role_id) === 1);
+  if (userRoleFilter.value === 'repartidor') return users.value.filter((u) => Number(u.role_id) === 3);
+  return users.value;
+});
 
 // --- LÓGICA DE PEDIDOS ---
 const changeOrderStatus = async (orderId, newStatus) => {
   try {
-    await api.updateOrderStatus(orderId, newStatus); 
+    await api.updateOrderStatus(orderId, newStatus);
     await loadData();
+    if (selectedOrderDetail.value && selectedOrderDetail.value.id === orderId) {
+      await openOrderDetail(orderId);
+    }
   } catch (error) {
-    alert(error.response?.data?.error?.message || error.message || 'Error al cambiar estado');
-    await loadData(); 
+    alert(error.message || 'Error al cambiar estado');
+    await loadData();
   }
+};
+
+const openOrderDetail = async (orderId) => {
+  showOrderDetailModal.value = true;
+  loadingOrderDetail.value = true;
+  try {
+    const res = await api.getOrderById(orderId);
+    const data = res.data?.data || res.data;
+    selectedOrderDetail.value = {
+      ...data,
+      id: data.id ?? data.order_id,
+      estado: (data.estado || data.status_name || 'CREADO').toUpperCase(),
+    };
+  } catch (error) {
+    alert(error.message || 'No se pudo cargar el detalle del pedido');
+    showOrderDetailModal.value = false;
+  } finally {
+    loadingOrderDetail.value = false;
+  }
+};
+
+const getAllowedNextStatuses = (currentStatus) => {
+  return ALLOWED_TRANSITIONS[currentStatus] || [];
 };
 
 // --- LÓGICA DE CATEGORÍAS ---
@@ -69,7 +187,7 @@ const saveCategory = async () => {
     showCategoryModal.value = false;
     await loadData();
   } catch (error) {
-    alert(error.response?.data?.error?.message || error.message || 'Error al guardar la categoría');
+    alert(error.message || 'Error al guardar la categoría');
   }
 };
 
@@ -79,7 +197,7 @@ const deleteCategory = async (id) => {
       await api.deleteCategory(id);
       await loadData();
     } catch (error) {
-      alert(error.response?.data?.error?.message || error.message || 'Error al eliminar categoría');
+      alert(error.message || 'Error al eliminar categoría');
     }
   }
 };
@@ -109,7 +227,7 @@ const saveProduct = async () => {
     showProductModal.value = false;
     await loadData();
   } catch (error) {
-    alert(error.response?.data?.error?.message || error.message || 'Error al guardar el producto');
+    alert(error.message || 'Error al guardar el producto');
   }
 };
 
@@ -118,8 +236,8 @@ const deleteProduct = async (id) => {
     try {
       await api.deleteProduct(id);
       await loadData();
-    } catch(error) {
-      alert(error.response?.data?.error?.message || error.message || 'Error al eliminar producto');
+    } catch (error) {
+      alert(error.message || 'Error al eliminar producto');
     }
   }
 };
@@ -130,152 +248,435 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-    
-    <!-- ENCABEZADO Y BOTONES DINÁMICOS -->
-    <div class="mb-6 flex items-center justify-between gap-3">
-      <div>
-        <h2 class="text-3xl font-bold text-slate-800">Panel de Administración</h2>
-        <p class="mt-1 text-sm text-slate-500">Gestión del catálogo, inventario y órdenes del negocio.</p>
+  <div class="space-y-6">
+    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div class="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-5 shadow-xs">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Total Pedidos</span>
+          <span class="material-symbols-outlined rounded-lg bg-primary-fixed p-1.5 text-primary">receipt_long</span>
+        </div>
+        <p class="mt-2 text-3xl font-bold text-on-surface">{{ kpis.totalOrders }}</p>
+        <p class="mt-1 text-xs text-on-surface-variant">
+          <strong class="text-primary">{{ kpis.activeOrders }}</strong> activos ·
+          <strong class="text-secondary">{{ kpis.inTransitOrders }}</strong> en camino
+        </p>
       </div>
-      
-      <!-- Se muestra solo si estamos en la pestaña Productos -->
-      <button 
-        v-if="currentTab === 'products'" 
-        @click="openProductModal()" 
-        class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 transition"
-      >
-        + Crear Producto
-      </button>
 
-      <!-- Se muestra solo si estamos en la pestaña Categorías -->
-      <button 
-        v-if="currentTab === 'categories'" 
-        @click="openCategoryModal()" 
-        class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition"
-      >
-        + Crear Categoría
-      </button>
+      <div class="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-5 shadow-xs">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Ingresos Totales</span>
+          <span class="material-symbols-outlined rounded-lg bg-secondary-container p-1.5 text-on-secondary-container">payments</span>
+        </div>
+        <p class="mt-2 text-3xl font-bold text-on-surface">${{ kpis.totalRevenue.toFixed(2) }}</p>
+        <p class="mt-1 text-xs text-on-surface-variant">
+          IVA incluido: <strong class="text-on-surface">${{ kpis.totalVat.toFixed(2) }}</strong> (13%)
+        </p>
+      </div>
+
+      <div class="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-5 shadow-xs">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Tasa de Entrega</span>
+          <span class="material-symbols-outlined rounded-lg bg-secondary-container p-1.5 text-secondary">task_alt</span>
+        </div>
+        <p class="mt-2 text-3xl font-bold text-secondary">{{ kpis.deliveryRate }}%</p>
+        <p class="mt-1 text-xs text-on-surface-variant">
+          <strong class="text-on-surface">{{ kpis.deliveredOrders }}</strong> entregados ·
+          <strong class="text-error">{{ kpis.cancelledOrders }}</strong> cancelados
+        </p>
+      </div>
+
+      <div class="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-5 shadow-xs">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Salud & Telemetría</span>
+          <span class="material-symbols-outlined rounded-lg bg-surface-container p-1.5 text-primary">monitoring</span>
+        </div>
+        <p class="mt-2 text-xl font-bold uppercase text-on-surface">{{ telemetry.connectionStatus }}</p>
+        <div class="mt-2 flex items-center justify-between text-xs text-on-surface-variant">
+          <span>Latencia: <strong>{{ telemetry.lastLatencyMs ?? '—' }} ms</strong></span>
+          <button @click="telemetry.openDrawer()" class="font-bold text-primary hover:underline">
+            Ver logs ({{ telemetry.recentErrorsCount }} err)
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-5 shadow-xs">
+      <div class="mb-3 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-on-surface">Distribución de Pedidos por Estado</h3>
+        <button @click="loadData" class="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+          <span class="material-symbols-outlined text-sm" :class="{ 'animate-spin': loading }">sync</span>
+          Actualizar datos
+        </button>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div
+          v-for="item in statusBreakdown"
+          :key="item.status"
+          class="rounded-xl bg-surface-container-low p-3 border border-outline-variant/30"
+        >
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold text-on-surface truncate">{{ item.status }}</span>
+            <span class="font-semibold text-primary">{{ item.count }}</span>
+          </div>
+          <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-container-highest">
+            <div class="h-full rounded-full bg-primary transition-all" :style="{ width: `${item.percent}%` }"></div>
+          </div>
+          <p class="mt-1 text-[10px] text-on-surface-variant">{{ item.percent }}% del total</p>
+        </div>
+      </div>
+    </section>
+
+    <div class="rounded-[28px] border border-outline-variant/40 bg-surface-container-lowest p-6 shadow-sm">
+      <!-- ENCABEZADO Y BOTONES DINÁMICOS -->
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-2xl sm:text-3xl font-bold text-on-surface">Panel de Administración</h2>
+          <p class="mt-1 text-sm text-on-surface-variant">Gestión del catálogo, supervisión de pedidos y usuarios.</p>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button
+            v-if="currentTab === 'products'"
+            @click="openProductModal()"
+            class="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-container transition"
+          >
+            + Crear Producto
+          </button>
+
+          <button
+            v-if="currentTab === 'categories'"
+            @click="openCategoryModal()"
+            class="rounded-xl bg-secondary px-4 py-2 text-sm font-semibold text-on-secondary hover:opacity-90 transition"
+          >
+            + Crear Categoría
+          </button>
+
+          <button
+            @click="telemetry.openDrawer()"
+            class="inline-flex items-center gap-1.5 rounded-xl border border-outline-variant bg-surface px-3.5 py-2 text-sm font-semibold text-on-surface hover:bg-surface-container transition"
+          >
+            <span class="material-symbols-outlined text-base text-primary">terminal</span>
+            Eventos ({{ telemetry.events.length }})
+          </button>
+        </div>
+      </div>
+
+      <!-- PESTAÑAS (TABS) -->
+      <div class="mb-6 flex flex-wrap gap-2 border-b border-outline-variant/40 pb-3">
+        <button
+          @click="currentTab = 'products'"
+          :class="['rounded-xl px-4 py-2 text-sm font-semibold transition', currentTab === 'products' ? 'bg-primary text-on-primary shadow' : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high']"
+        >
+          Productos ({{ products.length }})
+        </button>
+        <button
+          @click="currentTab = 'categories'"
+          :class="['rounded-xl px-4 py-2 text-sm font-semibold transition', currentTab === 'categories' ? 'bg-secondary text-on-secondary shadow' : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high']"
+        >
+          Categorías ({{ categories.length }})
+        </button>
+        <button
+          @click="currentTab = 'orders'"
+          :class="['rounded-xl px-4 py-2 text-sm font-semibold transition', currentTab === 'orders' ? 'bg-inverse-surface text-inverse-on-surface shadow' : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high']"
+        >
+          Pedidos ({{ orders.length }})
+        </button>
+        <button
+          @click="currentTab = 'users'"
+          :class="['rounded-xl px-4 py-2 text-sm font-semibold transition', currentTab === 'users' ? 'bg-primary-container text-on-primary shadow' : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high']"
+        >
+          Clientes y Repartidores ({{ users.length }})
+        </button>
+      </div>
+
+      <!-- TABLA DE PRODUCTOS -->
+      <div v-if="currentTab === 'products'" class="overflow-x-auto rounded-xl border border-outline-variant/40">
+        <table class="w-full text-left text-sm text-on-surface-variant">
+          <thead class="bg-surface-container-low text-xs uppercase tracking-wide text-on-surface border-b border-outline-variant/40">
+            <tr>
+              <th class="px-4 py-3 font-semibold">ID</th>
+              <th class="px-4 py-3 font-semibold">Nombre</th>
+              <th class="px-4 py-3 font-semibold">Precio</th>
+              <th class="px-4 py-3 font-semibold">Stock</th>
+              <th class="px-4 py-3 font-semibold">Categoría</th>
+              <th class="px-4 py-3 font-semibold text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="product in products" :key="product.product_id" class="border-b border-outline-variant/20 last:border-0 hover:bg-surface-container-low/60 transition">
+              <td class="px-4 py-3 font-medium text-on-surface">{{ product.product_id }}</td>
+              <td class="px-4 py-3 font-medium text-on-surface">{{ product.name }}</td>
+              <td class="px-4 py-3 font-medium">${{ Number(product.price).toFixed(2) }}</td>
+              <td class="px-4 py-3">
+                <span :class="product.stock === 0 ? 'text-error font-bold' : 'text-on-surface'">{{ product.stock }}</span>
+              </td>
+              <td class="px-4 py-3">{{ getCategoryName(product.category_id) }}</td>
+              <td class="px-4 py-3">
+                <div class="flex justify-end gap-2">
+                  <button @click="openProductModal(product)" class="rounded-lg border border-primary/20 bg-primary-fixed px-2.5 py-1.5 text-xs font-semibold text-on-primary-fixed hover:bg-primary-fixed-dim transition">Editar</button>
+                  <button @click="deleteProduct(product.product_id)" class="rounded-lg border border-error/20 bg-error-container px-2.5 py-1.5 text-xs font-semibold text-on-error-container hover:opacity-80 transition">Eliminar</button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!products.length">
+              <td colspan="6" class="px-4 py-10 text-center text-on-surface-variant">No hay productos registrados en el catálogo.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- TABLA DE CATEGORÍAS -->
+      <div v-if="currentTab === 'categories'" class="overflow-x-auto rounded-xl border border-outline-variant/40">
+        <table class="w-full text-left text-sm text-on-surface-variant">
+          <thead class="bg-surface-container-low text-xs uppercase tracking-wide text-on-surface border-b border-outline-variant/40">
+            <tr>
+              <th class="px-4 py-3 font-semibold">ID</th>
+              <th class="px-4 py-3 font-semibold">Nombre</th>
+              <th class="px-4 py-3 font-semibold">Descripción</th>
+              <th class="px-4 py-3 font-semibold text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="cat in categories" :key="cat.category_id" class="border-b border-outline-variant/20 last:border-0 hover:bg-surface-container-low/60 transition">
+              <td class="px-4 py-3 font-medium text-on-surface">{{ cat.category_id }}</td>
+              <td class="px-4 py-3 font-medium text-on-surface">{{ cat.name }}</td>
+              <td class="px-4 py-3">{{ cat.description || 'Sin descripción' }}</td>
+              <td class="px-4 py-3">
+                <div class="flex justify-end gap-2">
+                  <button @click="openCategoryModal(cat)" class="rounded-lg border border-primary/20 bg-primary-fixed px-2.5 py-1.5 text-xs font-semibold text-on-primary-fixed hover:bg-primary-fixed-dim transition">Editar</button>
+                  <button @click="deleteCategory(cat.category_id)" class="rounded-lg border border-error/20 bg-error-container px-2.5 py-1.5 text-xs font-semibold text-on-error-container hover:opacity-80 transition">Eliminar</button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!categories.length">
+              <td colspan="4" class="px-4 py-10 text-center text-on-surface-variant">No hay categorías registradas. Cree una nueva.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-if="currentTab === 'orders'" class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="st in ['ALL', 'CREADO', 'PAGADO', 'EN_PREPARACION', 'EN_CAMINO', 'ENTREGADO', 'CANCELADO']"
+              :key="st"
+              @click="orderStatusFilter = st"
+              :class="[
+                'rounded-lg px-2.5 py-1.5 text-xs font-bold transition',
+                orderStatusFilter === st ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high',
+              ]"
+            >
+              {{ st === 'ALL' ? 'Todos' : st }}
+            </button>
+          </div>
+          <input
+            v-model="orderSearchQuery"
+            type="text"
+            placeholder="Buscar #ID, cliente, dirección..."
+            class="w-full sm:w-64 rounded-xl border border-outline-variant bg-surface px-3 py-2 text-xs text-on-surface placeholder:text-outline focus:border-primary focus:outline-none"
+          />
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-outline-variant/40">
+          <table class="w-full text-left text-sm text-on-surface-variant">
+            <thead class="bg-surface-container-low text-xs uppercase tracking-wide text-on-surface border-b border-outline-variant/40">
+              <tr>
+                <th class="px-4 py-3 font-semibold">ID</th>
+                <th class="px-4 py-3 font-semibold">Cliente / Dirección</th>
+                <th class="px-4 py-3 font-semibold">Fecha</th>
+                <th class="px-4 py-3 font-semibold">Total (c/ IVA)</th>
+                <th class="px-4 py-3 font-semibold">Estado</th>
+                <th class="px-4 py-3 font-semibold">Transición RF-06</th>
+                <th class="px-4 py-3 font-semibold text-right">Detalle</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="order in filteredOrders" :key="order.id" class="border-b border-outline-variant/20 last:border-0 hover:bg-surface-container-low/60 transition">
+                <td class="px-4 py-3 font-bold text-on-surface">#{{ order.id }}</td>
+                <td class="px-4 py-3">
+                  <p class="font-medium text-on-surface">{{ order.customer_name || `Cliente #${order.customer_id || 'N/A'}` }}</p>
+                  <p class="text-xs text-on-surface-variant truncate max-w-xs">{{ order.direccionEntrega || 'Sin dirección' }}</p>
+                </td>
+                <td class="px-4 py-3 text-xs">{{ new Date(order.created_at).toLocaleDateString() }}</td>
+                <td class="px-4 py-3 font-bold text-on-surface">${{ Number(order.total).toFixed(2) }}</td>
+                <td class="px-4 py-3">
+                  <span
+                    class="rounded-full border px-2.5 py-1 text-[11px] font-bold"
+                    :class="{
+                      'bg-tertiary-fixed text-on-tertiary-fixed-variant border-tertiary-fixed-dim': order.estado === 'CREADO',
+                      'bg-secondary-container text-on-secondary-container border-secondary-fixed-dim': order.estado === 'PAGADO',
+                      'bg-primary-fixed text-on-primary-fixed border-primary-fixed-dim': order.estado === 'EN_PREPARACION',
+                      'bg-primary text-on-primary border-primary-container': order.estado === 'EN_CAMINO',
+                      'bg-surface-container-high text-on-surface border-outline-variant': order.estado === 'ENTREGADO',
+                      'bg-error-container text-on-error-container border-error/30': order.estado === 'CANCELADO',
+                    }"
+                  >
+                    {{ order.estado }}
+                  </span>
+                </td>
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="nextSt in getAllowedNextStatuses(order.estado)"
+                      :key="nextSt"
+                      @click="changeOrderStatus(order.id, nextSt)"
+                      class="rounded-lg border border-primary/20 bg-primary-fixed px-2 py-1 text-[11px] font-bold text-on-primary-fixed hover:bg-primary-fixed-dim transition"
+                    >
+                      → {{ nextSt }}
+                    </button>
+                    <span v-if="getAllowedNextStatuses(order.estado).length === 0" class="text-xs text-outline">
+                      Final
+                    </span>
+                  </div>
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <button
+                    @click="openOrderDetail(order.id)"
+                    class="rounded-lg border border-outline-variant bg-surface px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary-fixed transition"
+                  >
+                    Ver
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="!filteredOrders.length">
+                <td colspan="7" class="px-4 py-10 text-center text-on-surface-variant">No hay pedidos que coincidan con el filtro.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div v-if="currentTab === 'users'" class="space-y-4">
+        <div v-if="usersUsingFallback" class="flex items-start gap-2.5 rounded-xl border border-tertiary-container/30 bg-tertiary-fixed p-3.5 text-xs text-on-tertiary-fixed-variant">
+          <span class="material-symbols-outlined text-base shrink-0">info</span>
+          <div>
+            <strong>Modo de respaldo activo:</strong> El endpoint <code>GET /api/users</code> aún no está expuesto en el backend. Los clientes mostrados se derivan en tiempo real de <code>/api/orders</code> y los repartidores son datos demo de referencia.
+          </div>
+        </div>
+
+        <div class="flex gap-2">
+          <button
+            v-for="rf in [
+              { key: 'all', label: 'Todos' },
+              { key: 'client', label: 'Clientes' },
+              { key: 'repartidor', label: 'Repartidores' },
+            ]"
+            :key="rf.key"
+            @click="userRoleFilter = rf.key"
+            :class="[
+              'rounded-lg px-3 py-1.5 text-xs font-bold transition',
+              userRoleFilter === rf.key ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high',
+            ]"
+          >
+            {{ rf.label }}
+          </button>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-outline-variant/40">
+          <table class="w-full text-left text-sm text-on-surface-variant">
+            <thead class="bg-surface-container-low text-xs uppercase tracking-wide text-on-surface border-b border-outline-variant/40">
+              <tr>
+                <th class="px-4 py-3 font-semibold">ID</th>
+                <th class="px-4 py-3 font-semibold">Nombre</th>
+                <th class="px-4 py-3 font-semibold">Correo</th>
+                <th class="px-4 py-3 font-semibold">Teléfono</th>
+                <th class="px-4 py-3 font-semibold">Rol</th>
+                <th class="px-4 py-3 font-semibold">Pedidos / Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="u in filteredUsers" :key="`${u.role_id}-${u.user_id}`" class="border-b border-outline-variant/20 last:border-0 hover:bg-surface-container-low/60 transition">
+                <td class="px-4 py-3 font-medium text-on-surface">#{{ u.user_id }}</td>
+                <td class="px-4 py-3 font-semibold text-on-surface">{{ u.full_name }}</td>
+                <td class="px-4 py-3 text-xs">{{ u.email }}</td>
+                <td class="px-4 py-3 text-xs">{{ u.phone || 'N/A' }}</td>
+                <td class="px-4 py-3">
+                  <span
+                    class="rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase"
+                    :class="Number(u.role_id) === 3 ? 'bg-primary-fixed text-on-primary-fixed' : 'bg-secondary-container text-on-secondary-container'"
+                  >
+                    {{ u.role_name || (Number(u.role_id) === 3 ? 'repartidor' : 'cliente') }}
+                  </span>
+                </td>
+                <td class="px-4 py-3 text-xs">
+                  <span class="font-semibold text-on-surface">{{ u.ordersCount ?? 0 }} pedido(s)</span>
+                  <span v-if="u.totalSpent" class="ml-1 text-on-surface-variant">(Total: ${{ Number(u.totalSpent).toFixed(2) }})</span>
+                </td>
+              </tr>
+              <tr v-if="!filteredUsers.length">
+                <td colspan="6" class="px-4 py-10 text-center text-on-surface-variant">No hay usuarios para mostrar.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
 
-    <!-- PESTAÑAS (TABS) -->
-    <div class="mb-6 flex gap-2 border-b border-slate-200 pb-2">
-      <button @click="currentTab = 'products'" :class="['rounded-lg px-3 py-2 text-sm font-medium transition', currentTab === 'products' ? 'bg-blue-600 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200']">Productos</button>
-      <button @click="currentTab = 'categories'" :class="['rounded-lg px-3 py-2 text-sm font-medium transition', currentTab === 'categories' ? 'bg-emerald-600 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200']">Categorías</button>
-      <button @click="currentTab = 'orders'" :class="['rounded-lg px-3 py-2 text-sm font-medium transition', currentTab === 'orders' ? 'bg-slate-800 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200']">Pedidos</button>
-    </div>
+    <div v-if="showOrderDetailModal" class="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 backdrop-blur-xs p-4">
+      <div class="w-full max-w-lg rounded-2xl bg-surface-container-lowest p-6 shadow-xl border border-outline-variant/40">
+        <div class="mb-4 flex items-center justify-between border-b border-outline-variant/30 pb-3">
+          <h3 class="text-xl font-bold text-on-surface">
+            Detalle del Pedido #{{ selectedOrderDetail?.id || '...' }}
+          </h3>
+          <button @click="showOrderDetailModal = false" class="text-outline hover:text-on-surface transition">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
 
-    <!-- TABLA DE PRODUCTOS -->
-    <div v-if="currentTab === 'products'" class="overflow-hidden rounded-xl border border-slate-200">
-      <table class="w-full text-left text-sm text-slate-600">
-        <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-600 border-b border-slate-200">
-          <tr>
-            <th class="px-4 py-3 font-semibold">ID</th>
-            <th class="px-4 py-3 font-semibold">Nombre</th>
-            <th class="px-4 py-3 font-semibold">Precio</th>
-            <th class="px-4 py-3 font-semibold">Stock</th>
-            <th class="px-4 py-3 font-semibold">Categoría</th>
-            <th class="px-4 py-3 font-semibold text-right">Acciones</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="product in products" :key="product.product_id" class="border-b border-slate-100 last:border-0 hover:bg-slate-50 transition">
-            <td class="px-4 py-3 font-medium text-slate-700">{{ product.product_id }}</td>
-            <td class="px-4 py-3">{{ product.name }}</td>
-            <td class="px-4 py-3 font-medium">${{ Number(product.price).toFixed(2) }}</td>
-            <td class="px-4 py-3">
-              <span :class="product.stock === 0 ? 'text-red-600 font-bold' : 'text-slate-600'">{{ product.stock }}</span>
-            </td>
-            <td class="px-4 py-3">{{ getCategoryName(product.category_id) }}</td>
-            <td class="px-4 py-3">
-              <div class="flex justify-end gap-2">
-                <button @click="openProductModal(product)" class="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition">Editar</button>
-                <button @click="deleteProduct(product.product_id)" class="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 transition">Eliminar</button>
-              </div>
-            </td>
-          </tr>
-          <tr v-if="!products.length">
-            <td colspan="6" class="px-4 py-10 text-center text-slate-500">No hay productos registrados en el catálogo.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+        <div v-if="loadingOrderDetail" class="py-8 text-center text-sm text-on-surface-variant">Cargando detalle...</div>
+        <div v-else-if="selectedOrderDetail" class="space-y-4 text-sm">
+          <div class="grid grid-cols-2 gap-3 rounded-xl bg-surface-container-low p-3 text-xs">
+            <div>
+              <span class="text-on-surface-variant">Estado Actual:</span>
+              <p class="font-bold text-primary">{{ selectedOrderDetail.estado }}</p>
+            </div>
+            <div>
+              <span class="text-on-surface-variant">Total (c/ IVA):</span>
+              <p class="font-bold text-on-surface">${{ Number(selectedOrderDetail.total || 0).toFixed(2) }}</p>
+            </div>
+            <div>
+              <span class="text-on-surface-variant">Subtotal:</span>
+              <p class="font-semibold text-on-surface">${{ Number(selectedOrderDetail.subtotal || 0).toFixed(2) }}</p>
+            </div>
+            <div>
+              <span class="text-on-surface-variant">Fecha:</span>
+              <p class="font-semibold text-on-surface">{{ new Date(selectedOrderDetail.created_at).toLocaleString() }}</p>
+            </div>
+          </div>
 
-    <!-- TABLA DE CATEGORÍAS -->
-    <div v-if="currentTab === 'categories'" class="overflow-hidden rounded-xl border border-slate-200">
-      <table class="w-full text-left text-sm text-slate-600">
-        <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-600 border-b border-slate-200">
-          <tr>
-            <th class="px-4 py-3 font-semibold">ID</th>
-            <th class="px-4 py-3 font-semibold">Nombre</th>
-            <th class="px-4 py-3 font-semibold">Descripción</th>
-            <th class="px-4 py-3 font-semibold text-right">Acciones</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="cat in categories" :key="cat.category_id" class="border-b border-slate-100 last:border-0 hover:bg-slate-50 transition">
-            <td class="px-4 py-3 font-medium text-slate-700">{{ cat.category_id }}</td>
-            <td class="px-4 py-3 font-medium text-slate-900">{{ cat.name }}</td>
-            <td class="px-4 py-3">{{ cat.description || 'Sin descripción' }}</td>
-            <td class="px-4 py-3">
-              <div class="flex justify-end gap-2">
-                <button @click="openCategoryModal(cat)" class="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition">Editar</button>
-                <button @click="deleteCategory(cat.category_id)" class="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 transition">Eliminar</button>
-              </div>
-            </td>
-          </tr>
-          <tr v-if="!categories.length">
-            <td colspan="4" class="px-4 py-10 text-center text-slate-500">No hay categorías registradas. Cree una nueva.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- TABLA DE PEDIDOS -->
-    <div v-if="currentTab === 'orders'" class="overflow-hidden rounded-xl border border-slate-200">
-      <table class="w-full text-left text-sm text-slate-600">
-        <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-600 border-b border-slate-200">
-          <tr>
-            <th class="px-4 py-3 font-semibold">ID Pedido</th>
-            <th class="px-4 py-3 font-semibold">Cliente</th>
-            <th class="px-4 py-3 font-semibold">Fecha</th>
-            <th class="px-4 py-3 font-semibold">Total (c/ IVA)</th>
-            <th class="px-4 py-3 font-semibold">Estado Actual</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="order in orders" :key="order.id" class="border-b border-slate-100 last:border-0 hover:bg-slate-50 transition">
-            <td class="px-4 py-3 font-medium text-slate-700">#{{ order.id }}</td>
-            <td class="px-4 py-3">{{ order.customer_name || 'N/A' }}</td>
-            <td class="px-4 py-3">{{ new Date(order.created_at).toLocaleDateString() }}</td>
-            <td class="px-4 py-3 font-medium text-slate-900">${{ Number(order.total).toFixed(2) }}</td>
-            <td class="px-4 py-3">
-              <select 
-                :value="order.estado" 
-                @change="changeOrderStatus(order.id, $event.target.value)"
-                class="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 shadow-sm outline-none focus:border-blue-500 transition"
-                :class="{
-                  'bg-yellow-50 text-yellow-700 border-yellow-200': order.estado === 'CREADO',
-                  'bg-emerald-50 text-emerald-700 border-emerald-200': order.estado === 'PAGADO',
-                  'bg-blue-50 text-blue-700 border-blue-200': order.estado === 'EN_CAMINO',
-                  'bg-slate-100 text-slate-500 border-slate-200': order.estado === 'ENTREGADO',
-                  'bg-red-50 text-red-700 border-red-200': order.estado === 'CANCELADO',
-                }"
+          <div>
+            <h4 class="mb-2 text-xs font-bold uppercase tracking-wider text-on-surface-variant">Ítems del Pedido</h4>
+            <div class="rounded-xl border border-outline-variant/40 divide-y divide-outline-variant/20">
+              <div
+                v-for="(item, idx) in selectedOrderDetail.items"
+                :key="idx"
+                class="flex items-center justify-between px-3 py-2 text-xs"
               >
-                <option value="CREADO">CREADO</option>
-                <option value="PAGADO">PAGADO</option>
-                <option value="EN_PREPARACION">EN PREPARACIÓN</option>
-                <option value="EN_CAMINO">EN CAMINO</option>
-                <option value="ENTREGADO">ENTREGADO</option>
-                <option value="CANCELADO">CANCELADO</option>
-              </select>
-            </td>
-          </tr>
-          <tr v-if="!orders.length">
-            <td colspan="5" class="px-4 py-10 text-center text-slate-500">No hay pedidos registrados en el sistema.</td>
-          </tr>
-        </tbody>
-      </table>
+                <span class="font-medium text-on-surface">Producto #{{ item.product_id }} × {{ item.quantity }}</span>
+                <span class="font-bold text-on-surface">${{ Number(item.subtotal || item.unit_price * item.quantity || 0).toFixed(2) }}</span>
+              </div>
+              <div v-if="!selectedOrderDetail.items?.length" class="p-3 text-xs text-on-surface-variant text-center">
+                No se encontraron ítems asociados.
+              </div>
+            </div>
+          </div>
+
+          <div v-if="getAllowedNextStatuses(selectedOrderDetail.estado).length" class="pt-2">
+            <h4 class="mb-2 text-xs font-bold uppercase tracking-wider text-on-surface-variant">Ejecutar Transición RF-06</h4>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="nextSt in getAllowedNextStatuses(selectedOrderDetail.estado)"
+                :key="nextSt"
+                @click="changeOrderStatus(selectedOrderDetail.id, nextSt)"
+                class="rounded-xl bg-primary-fixed px-3 py-1.5 text-xs font-bold text-on-primary-fixed hover:bg-primary-fixed-dim transition"
+              >
+                → {{ nextSt }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- MODAL DE PRODUCTO -->
