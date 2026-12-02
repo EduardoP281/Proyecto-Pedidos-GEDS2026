@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { useTelemetryStore } from '../stores/telemetry';
 
 const DEFAULT_API_URL = 'https://backend-development-8ce5.up.railway.app/api';
 
@@ -30,6 +31,31 @@ const getApiBaseUrl = () => {
   return DEFAULT_API_URL;
 };
 
+const generateCorrelationId = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `cli-${crypto.randomUUID()}`;
+  }
+  return `cli-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const extractCorrelationId = (headers = {}, data = null, fallback = null) => {
+  return (
+    headers['x-correlation-id'] ||
+    headers['x-request-id'] ||
+    data?.correlationId ||
+    data?.error?.correlationId ||
+    fallback
+  );
+};
+
+const getTelemetrySafe = () => {
+  try {
+    return useTelemetryStore();
+  } catch {
+    return null;
+  }
+};
+
 const api = axios.create({
   baseURL: getApiBaseUrl(),
   headers: {
@@ -42,12 +68,69 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+
+  const correlationId = config.headers['X-Correlation-Id'] || generateCorrelationId();
+  config.headers['X-Correlation-Id'] = correlationId;
+  config.metadata = {
+    startTime: performance.now(),
+    correlationId,
+  };
+
   return config;
 });
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const startTime = response.config?.metadata?.startTime;
+    const latencyMs = typeof startTime === 'number' ? performance.now() - startTime : 0;
+    const correlationId = extractCorrelationId(
+      response.headers,
+      response.data,
+      response.config?.metadata?.correlationId
+    );
+
+    const telemetry = getTelemetrySafe();
+    if (telemetry && !response.config?.skipTelemetry) {
+      telemetry.recordRequestSuccess({
+        method: response.config?.method,
+        endpoint: response.config?.url,
+        status: response.status,
+        latencyMs,
+        correlationId,
+      });
+    }
+
+    return response;
+  },
   (error) => {
+    const startTime = error.config?.metadata?.startTime;
+    const latencyMs = typeof startTime === 'number' ? performance.now() - startTime : 0;
+    const status = error.response?.status;
+    const correlationId = extractCorrelationId(
+      error.response?.headers,
+      error.response?.data,
+      error.config?.metadata?.correlationId
+    );
+
+    const message =
+      error.response?.data?.error?.message ||
+      error.response?.data?.message ||
+      (typeof error.response?.data?.error === 'string'
+        ? error.response.data.error
+        : error.message || 'Ocurrió un error en la solicitud.');
+
+    const telemetry = getTelemetrySafe();
+    if (telemetry && !error.config?.skipTelemetry) {
+      telemetry.recordRequestError({
+        method: error.config?.method,
+        endpoint: error.config?.url,
+        status,
+        latencyMs,
+        message,
+        correlationId,
+      });
+    }
+
     if (error.response && error.response.status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
@@ -56,72 +139,61 @@ api.interceptors.response.use(
       }
     }
 
-    // Buscamos específicamente la propiedad "message" dentro del nuevo formato de error
-    const message =
-      error.response?.data?.error?.message ||
-      error.response?.data?.message ||
-      (typeof error.response?.data?.error === 'string' ? error.response.data.error : 'Ocurrió un error en la solicitud.');
-
-    return Promise.reject(new Error(message));
+    const enrichedError = new Error(message);
+    enrichedError.status = status;
+    enrichedError.correlationId = correlationId;
+    enrichedError.response = error.response;
+    return Promise.reject(enrichedError);
   }
 );
 
 api.getCategories = async () => {
-  const res = await api.get('/categories');
-  return res;
+  return api.get('/categories');
 };
 
 api.createCategory = async (data) => {
-  const res = await api.post('/categories', data);
-  return res;
+  return api.post('/categories', data);
 };
 
 api.updateCategory = async (id, data) => {
-  const res = await api.put(`/categories/${id}`, data);
-  return res;
+  return api.put(`/categories/${id}`, data);
 };
 
 api.deleteCategory = async (id) => {
-  const res = await api.delete(`/categories/${id}`);
-  return res;
+  return api.delete(`/categories/${id}`);
 };
 
 api.getProducts = async (categoryId = '') => {
   const url = categoryId ? `/products?category_id=${categoryId}` : '/products';
-  const res = await api.get(url);
-  return res;
+  return api.get(url);
 };
 
 api.createProduct = async (data) => {
-  const res = await api.post('/products', data);
-  return res;
+  return api.post('/products', data);
 };
 
 api.updateProduct = async (id, data) => {
-  const res = await api.put(`/products/${id}`, data);
-  return res;
+  return api.put(`/products/${id}`, data);
 };
 
 api.deleteProduct = async (id) => {
-  const res = await api.delete(`/products/${id}`);
-  return res;
+  return api.delete(`/products/${id}`);
 };
 
-
 api.getAllOrders = async () => {
-  const res = await api.get('/orders');
-  return res;
+  return api.get('/orders');
+};
+
+api.getOrderById = async (id) => {
+  return api.get(`/orders/${id}`);
 };
 
 api.updateOrderStatus = async (id, status) => {
-  // El backend espera { status: 'NUEVO_ESTADO' }
-  const res = await api.put(`/orders/${id}/status`, { status });
-  return res;
+  return api.patch(`/orders/${id}/status`, { status });
 };
 
 api.createOrder = async (data) => {
-  const res = await api.post('/orders', data);
-  return res;
+  return api.post('/orders', data);
 };
 
 export const apiMethods = api;

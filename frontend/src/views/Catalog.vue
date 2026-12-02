@@ -1,13 +1,20 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import api from '../services/api';
 import { useCartStore } from '../stores/cart';
+import { useAuthStore } from '../stores/auth';
 
+const router = useRouter();
 const cart = useCartStore();
+const authStore = useAuthStore();
 const products = ref([]);
 const categories = ref([]);
 const selectedCategory = ref('');
 const searchTerm = ref('');
+
+const isGuest = computed(() => !authStore.isAuthenticated);
+const isClient = computed(() => Number(authStore.userRole) === 1);
 
 const loadData = async () => {
   const catRes = await api.getCategories();
@@ -102,11 +109,19 @@ onMounted(() => {
           </div>
 
           <button
+            v-if="isClient"
             class="w-full rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
             :disabled="product.stock === 0"
             @click="addToCart(product)"
           >
             Agregar al carrito
+          </button>
+          <button
+            v-else-if="isGuest"
+            class="w-full rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100 transition"
+            @click="router.push('/login')"
+          >
+            Iniciar sesión para comprar
           </button>
         </div>
       </article>
