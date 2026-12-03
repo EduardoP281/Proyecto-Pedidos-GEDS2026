@@ -20,16 +20,49 @@ const createDomainError = (message, statusCode = 400) => {
   return err;
 };
 
+const resolveAddressLine = (userData) => {
+  if (typeof userData.address_line === 'string' && userData.address_line.trim()) {
+    return userData.address_line.trim();
+  }
+  if (typeof userData.direccion === 'string' && userData.direccion.trim()) {
+    return userData.direccion.trim();
+  }
+  if (typeof userData.address === 'string' && userData.address.trim()) {
+    return userData.address.trim();
+  }
+  if (userData.address && typeof userData.address === 'object') {
+    return [
+      userData.address.street,
+      userData.address.exteriorNumber ? `#${userData.address.exteriorNumber}` : '',
+      userData.address.neighborhood,
+    ]
+      .filter(Boolean)
+      .join(', ')
+      .trim();
+  }
+  return '';
+};
+
 export const registerUserUseCase = async (userData) => {
-  const full_name = String(userData.full_name || '').trim();
+  const full_name = String(userData.full_name || userData.name || '').trim();
   const email = String(userData.email || '').trim().toLowerCase();
   const username = String(userData.username || email).trim().toLowerCase();
   const phone = String(userData.phone || '').trim();
   const password = String(userData.password || '');
-  const address_line = String(userData.address_line || userData.address || userData.direccion || '').trim();
-  const city = String(userData.city || userData.ciudad || 'San Salvador').trim();
-  const department = String(userData.department || userData.departamento || 'San Salvador').trim();
-  const reference_point = String(userData.reference_point || userData.referencia || '').trim();
+
+  const address_line = resolveAddressLine(userData);
+  const city = String(
+    userData.city || userData.ciudad || userData.address?.city || 'San Miguel'
+  ).trim();
+  const department = String(
+    userData.department || userData.departamento || userData.address?.state || 'San Miguel'
+  ).trim();
+  const postal_code = String(
+    userData.postal_code || userData.address?.postalCode || ''
+  ).trim();
+  const reference_point = String(
+    userData.reference_point || userData.referencia || userData.address?.reference_point || ''
+  ).trim();
 
   const requestedRoleId =
     userData.role_id !== undefined && userData.role_id !== null ? Number(userData.role_id) : 1;
@@ -89,16 +122,25 @@ export const registerUserUseCase = async (userData) => {
 
     if (address_line) {
       const [addrResult] = await connection.execute(
-        `INSERT INTO customer_addresses (user_id, address_line, city, department, reference_point, is_default)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [userId, address_line, city || 'San Salvador', department || 'San Salvador', reference_point || null, 1]
+        `INSERT INTO customer_addresses (user_id, address_line, city, department, postal_code, reference_point, is_default)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          address_line,
+          city || 'San Miguel',
+          department || 'San Miguel',
+          postal_code || null,
+          reference_point || null,
+          1,
+        ]
       );
 
       savedAddress = {
         address_id: addrResult.insertId,
         address_line,
-        city,
-        department,
+        city: city || 'San Miguel',
+        department: department || 'San Miguel',
+        postal_code: postal_code || null,
         reference_point: reference_point || null,
         is_default: true,
       };
