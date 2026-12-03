@@ -51,9 +51,9 @@ const hydrateFromProfile = (user) => {
   if (!user) return;
   if (!form.value.nombre) form.value.nombre = user.full_name || '';
   if (!form.value.telefono) form.value.telefono = user.phone || '';
-  if (!form.value.direccion) form.value.direccion = user.address?.street || '';
-  if (!form.value.ciudad) form.value.ciudad = user.default_address?.city || '';
-  if (!form.value.referencia) form.value.referencia = user.default_address?.reference_point || '';
+  if (!form.value.direccion) form.value.direccion = user.address?.street || user.default_address?.street || '';
+  if (!form.value.ciudad) form.value.ciudad = user.address?.city || user.default_address?.city || '';
+  if (!form.value.referencia) form.value.referencia = user.address?.reference_point || user.default_address?.reference_point || '';
 };
 
 onMounted(async () => {
@@ -86,18 +86,25 @@ const procesarPedido = async () => {
 
   loading.value = true;
 
-  const savedAddress = authStore.user?.address;
-  if (!savedAddress) {
-    errorMessage.value = 'Tu perfil no tiene una dirección completa. Actualízala antes de realizar el pedido.';
-    loading.value = false;
-    return;
-  }
+  const direccionCompleta = [
+    form.value.direccion.trim(),
+    form.value.ciudad.trim(),
+    form.value.referencia ? `Ref: ${form.value.referencia.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   const payload = {
+    direccionEntrega: direccionCompleta,
+    telefonoContacto: form.value.telefono.trim(),
+    nombreDestinatario: form.value.nombre.trim(),
+    metodoPago: form.value.metodoPago,
+    notas: form.value.notas.trim(),
     deliveryAddress: {
-      ...savedAddress,
+      ...(authStore.user?.address || {}),
       street: form.value.direccion.trim(),
       city: form.value.ciudad.trim(),
+      reference_point: form.value.referencia.trim(),
     },
     deliveryPhone: form.value.telefono.trim(),
     items: cart.items.map((item) => ({
@@ -112,7 +119,11 @@ const procesarPedido = async () => {
     cart.clear();
     router.push({ name: 'OrderConfirmation', query: { orderId } });
   } catch (error) {
-    errorMessage.value = error.message || 'Error al procesar el pedido.';
+    errorMessage.value =
+      error.response?.data?.error?.message ||
+      error.response?.data?.message ||
+      error.message ||
+      'Error al procesar el pedido.';
   } finally {
     loading.value = false;
   }
