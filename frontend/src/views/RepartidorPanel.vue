@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useAuthStore } from '../stores/auth';
 import { useTelemetryStore } from '../stores/telemetry';
 import { useNotificationsStore } from '../stores/notifications';
-import { deliveryService, ALLOWED_TRANSITIONS } from '../services/delivery';
+import { deliveryService, DRIVER_TRANSITIONS } from '../services/delivery';
 
 const authStore = useAuthStore();
 const telemetry = useTelemetryStore();
@@ -132,7 +132,7 @@ const handleTransition = async (order, nextStatus) => {
 };
 
 const getQuickActions = (estado) => {
-  const allowed = ALLOWED_TRANSITIONS[estado] || [];
+  const allowed = DRIVER_TRANSITIONS[estado] || [];
   const labelMap = {
     PAGADO: { label: 'Confirmar Pago', icon: 'payments', style: 'bg-secondary-container text-on-secondary-container' },
     EN_PREPARACION: { label: 'Recibido / Preparación', icon: 'inventory_2', style: 'bg-primary-fixed text-on-primary-fixed' },

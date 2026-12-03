@@ -251,7 +251,7 @@ export const validatePassword = (value, { isLogin = false } = {}) => {
     if (raw.length < 4) return 'Ingresa tu contraseña completa.';
     return '';
   }
-  if (raw.length < 8) return 'La contraseña debe tener al menos 8 caracteres.';
+  if (raw.length < 10) return 'La contraseña debe tener al menos 10 caracteres.';
   if (!/[a-zA-Z]/.test(raw) || !/\d/.test(raw)) {
     return 'La contraseña debe incluir al menos una letra y un número.';
   }

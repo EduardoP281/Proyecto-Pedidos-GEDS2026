@@ -70,9 +70,9 @@ const cargarPedidos = async (silent = false) => {
 };
 
 const triggerHighlight = (orderId) => {
-  highlightedOrderId.value = Number(orderId);
+  highlightedOrderId.value = String(orderId);
   setTimeout(() => {
-    if (highlightedOrderId.value === Number(orderId)) {
+    if (highlightedOrderId.value === String(orderId)) {
       highlightedOrderId.value = null;
     }
   }, 4000);
@@ -82,8 +82,8 @@ watch(
   () => notifications.lastOrderEvent,
   (event) => {
     if (!event || !event.orderId) return;
-    const orderId = Number(event.orderId);
-    const target = orders.value.find((o) => Number(o.id) === orderId);
+    const orderId = String(event.orderId);
+    const target = orders.value.find((o) => String(o.id) === orderId);
 
     if (event.type === 'order:created' && !target) {
       cargarPedidos(true);
@@ -244,7 +244,7 @@ onUnmounted(() => {
         :key="ord.id"
         :class="[
           'rounded-2xl border bg-surface-container-lowest p-5 shadow-sm transition-all duration-300',
-          highlightedOrderId === Number(ord.id)
+          highlightedOrderId === String(ord.id)
             ? 'border-blue-500 ring-2 ring-blue-500/20'
             : 'border-outline-variant/40 hover:shadow-md',
         ]"

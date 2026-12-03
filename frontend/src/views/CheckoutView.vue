@@ -51,7 +51,7 @@ const hydrateFromProfile = (user) => {
   if (!user) return;
   if (!form.value.nombre) form.value.nombre = user.full_name || '';
   if (!form.value.telefono) form.value.telefono = user.phone || '';
-  if (!form.value.direccion) form.value.direccion = user.default_address?.address_line || user.address || '';
+  if (!form.value.direccion) form.value.direccion = user.address?.street || '';
   if (!form.value.ciudad) form.value.ciudad = user.default_address?.city || '';
   if (!form.value.referencia) form.value.referencia = user.default_address?.reference_point || '';
 };
@@ -86,19 +86,23 @@ const procesarPedido = async () => {
 
   loading.value = true;
 
+  const savedAddress = authStore.user?.address;
+  if (!savedAddress) {
+    errorMessage.value = 'Tu perfil no tiene una dirección completa. Actualízala antes de realizar el pedido.';
+    loading.value = false;
+    return;
+  }
+
   const payload = {
-    customer_id: authStore.user?.user_id ?? null,
-    direccionEntrega: form.value.direccion.trim(),
-    city: form.value.ciudad.trim(),
-    department: form.value.ciudad.trim(),
-    reference_point: form.value.referencia.trim(),
-    telefonoContacto: form.value.telefono.trim(),
-    metodoPago: form.value.metodoPago,
-    notes: form.value.notas.trim() || null,
+    deliveryAddress: {
+      ...savedAddress,
+      street: form.value.direccion.trim(),
+      city: form.value.ciudad.trim(),
+    },
+    deliveryPhone: form.value.telefono.trim(),
     items: cart.items.map((item) => ({
-      product_id: item.product.product_id,
+      productId: item.product.product_id,
       quantity: item.quantity,
-      unit_price: Number(item.product.price || 0),
     })),
   };
 

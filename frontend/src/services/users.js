@@ -3,8 +3,30 @@ import api from './api';
 export const usersService = {
   async getUsersSummary(orders = []) {
     try {
-      const res = await api.get('/users', { skipTelemetry: false });
-      const data = res.data?.data || res.data || [];
+      const [clientResponse, driverResponse] = await Promise.all([
+        api.getClients(),
+        api.getDrivers(),
+      ]);
+      const clients = clientResponse.data?.data || [];
+      const drivers = driverResponse.data?.data || [];
+      const data = [
+        ...clients.map((client) => ({
+          ...client,
+          user_id: client.userId ?? client.user_id ?? client.id,
+          full_name: client.name ?? client.full_name,
+          role_id: 1,
+          role_name: 'cliente',
+          is_active: client.isActive ?? client.is_active ?? true,
+        })),
+        ...drivers.map((driver) => ({
+          ...driver,
+          user_id: driver.userId ?? driver.user_id ?? driver.id,
+          full_name: driver.name ?? driver.full_name,
+          role_id: 3,
+          role_name: 'repartidor',
+          is_active: driver.isActive ?? driver.is_active ?? true,
+        })),
+      ];
       return {
         users: data,
         usingFallback: false,

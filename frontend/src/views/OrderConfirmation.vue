@@ -17,7 +17,14 @@ const loadOrder = async () => {
   loading.value = true;
   try {
     const res = await ordersService.getOrderById(orderId);
-    order.value = res.data?.data || res.data || null;
+    const data = res.data?.data || res.data || null;
+    order.value = data
+      ? {
+        ...data,
+        order_id: data.order_id ?? data.id,
+        estado: data.estado ?? data.status,
+      }
+      : null;
     subscribeToOrder(orderId);
   } catch {
     order.value = null;
@@ -29,7 +36,7 @@ const loadOrder = async () => {
 watch(
   () => notifications.lastOrderEvent,
   (event) => {
-    if (!event || !orderId || Number(event.orderId) !== Number(orderId)) return;
+    if (!event || !orderId || String(event.orderId) !== String(orderId)) return;
     if (order.value && event.status) {
       order.value.estado = event.status;
       order.value.status_name = event.status;

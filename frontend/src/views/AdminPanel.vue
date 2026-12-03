@@ -14,6 +14,7 @@ const currentTab = ref('products');
 const products = ref([]);
 const categories = ref([]);
 const orders = ref([]);
+const drivers = ref([]);
 const users = ref([]);
 const usersUsingFallback = ref(false);
 const loading = ref(false);
@@ -23,6 +24,7 @@ const orderSearchQuery = ref('');
 
 const showOrderDetailModal = ref(false);
 const selectedOrderDetail = ref(null);
+const selectedDriverId = ref('');
 const loadingOrderDetail = ref(false);
 
 const userRoleFilter = ref('all');
@@ -40,19 +42,32 @@ const categoryForm = ref({ name: '', description: '' });
 const loadData = async () => {
   loading.value = true;
   try {
-    const [catRes, prodRes, ordRes] = await Promise.all([
+    const [catRes, prodRes, ordRes, driverRes] = await Promise.all([
       api.getCategories(),
       api.getProducts(),
       api.getAllOrders(),
+      api.getDrivers(),
     ]);
 
     if (catRes?.status === 200 && catRes.data?.success) categories.value = catRes.data.data || [];
     if (prodRes?.status === 200 && prodRes.data?.success) products.value = prodRes.data.data || [];
+    if (driverRes?.status === 200 && driverRes.data?.success) {
+      drivers.value = (driverRes.data.data || []).filter((driver) => driver.isAvailable);
+    }
     if (ordRes?.status === 200 && ordRes.data?.success) {
       orders.value = (ordRes.data.data || []).map((o) => ({
         ...o,
         id: o.id ?? o.order_id,
-        estado: (o.estado || o.status_name || 'CREADO').toUpperCase(),
+        estado: (o.estado || o.status || o.status_name || 'CREADO').toUpperCase(),
+        customer_name: o.customer_name ?? o.customerName,
+        customer_id: o.customer_id ?? o.clientId,
+        created_at: o.created_at ?? o.createdAt,
+        direccionEntrega: typeof (o.deliveryAddress ?? o.delivery_address) === 'string'
+          ? (o.deliveryAddress ?? o.delivery_address)
+          : [o.deliveryAddress?.street, o.deliveryAddress?.exteriorNumber, o.deliveryAddress?.neighborhood, o.deliveryAddress?.city]
+            .filter(Boolean)
+            .join(', '),
+        telefonoContacto: o.telefonoContacto ?? o.deliveryPhone,
       }));
     }
 
@@ -150,13 +165,33 @@ const openOrderDetail = async (orderId) => {
     selectedOrderDetail.value = {
       ...data,
       id: data.id ?? data.order_id,
-      estado: (data.estado || data.status_name || 'CREADO').toUpperCase(),
+      estado: (data.estado || data.status || data.status_name || 'CREADO').toUpperCase(),
+      created_at: data.created_at ?? data.createdAt,
+      driverId: data.driverId ?? data.driver_id ?? '',
+      items: (data.items || []).map((item) => ({
+        ...item,
+        product_id: item.product_id ?? item.productId,
+        subtotal: item.subtotal ?? item.lineTotal,
+        unit_price: item.unit_price ?? item.unitPrice,
+      })),
     };
+    selectedDriverId.value = String(selectedOrderDetail.value.driverId || '');
   } catch (error) {
     alert(error.message || 'No se pudo cargar el detalle del pedido');
     showOrderDetailModal.value = false;
   } finally {
     loadingOrderDetail.value = false;
+  }
+};
+
+const assignSelectedDriver = async () => {
+  if (!selectedOrderDetail.value || !selectedDriverId.value) return;
+  try {
+    await api.assignOrder(selectedOrderDetail.value.id, selectedDriverId.value);
+    await loadData();
+    await openOrderDetail(selectedOrderDetail.value.id);
+  } catch (error) {
+    alert(error.message || 'No se pudo asignar el repartidor.');
   }
 };
 
@@ -676,6 +711,32 @@ onMounted(() => {
                 No se encontraron ítems asociados.
               </div>
             </div>
+          </div>
+
+          <div v-if="['PAGADO', 'EN_PREPARACION'].includes(selectedOrderDetail.estado)" class="space-y-2 border-t border-outline-variant/30 pt-4">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-on-surface-variant">Asignar Repartidor</h4>
+            <div class="flex gap-2">
+              <select v-model="selectedDriverId" class="min-w-0 flex-1 rounded-xl border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface">
+                <option value="">Selecciona un repartidor disponible</option>
+                <option v-for="driver in drivers" :key="driver.id" :value="String(driver.id)">
+                  {{ driver.name }} · {{ driver.phone }}
+                </option>
+              </select>
+              <button
+                type="button"
+                :disabled="!selectedDriverId"
+                @click="assignSelectedDriver"
+                class="rounded-xl bg-secondary px-3 py-2 text-xs font-bold text-on-secondary disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Asignar
+              </button>
+            </div>
+            <p v-if="selectedOrderDetail.driverId" class="text-xs text-on-surface-variant">
+              Este pedido ya tiene un repartidor asignado.
+            </p>
+            <p v-else-if="drivers.length === 0" class="text-xs text-on-surface-variant">
+              No hay repartidores disponibles en este momento.
+            </p>
           </div>
 
           <div v-if="getAllowedNextStatuses(selectedOrderDetail.estado).length" class="pt-2">

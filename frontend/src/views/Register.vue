@@ -19,9 +19,12 @@ const fullname = ref('');
 const email = ref('');
 const phone = ref('');
 const addressLine = ref('');
+const exteriorNumber = ref('');
+const neighborhood = ref('');
 const city = ref('');
+const state = ref('');
+const postalCode = ref('');
 const referencePoint = ref('');
-const roleId = ref(1);
 const password = ref('');
 const confirmPassword = ref('');
 const showPassword = ref(false);
@@ -33,7 +36,11 @@ const touched = ref({
   email: false,
   phone: false,
   addressLine: false,
+  exteriorNumber: false,
+  neighborhood: false,
   city: false,
+  state: false,
+  postalCode: false,
   referencePoint: false,
   password: false,
   confirmPassword: false,
@@ -50,7 +57,15 @@ const fieldErrors = computed(() => {
     email: touched.value.email ? validateEmail(email.value, { strict: true }) : '',
     phone: touched.value.phone ? validatePhone(phone.value) : '',
     addressLine: touched.value.addressLine ? validateAddress(addressLine.value) : '',
+    exteriorNumber: touched.value.exteriorNumber && exteriorNumber.value.trim().length < 1
+      ? 'El número exterior es obligatorio.'
+      : '',
+    neighborhood: touched.value.neighborhood ? validateLocationText(neighborhood.value, 'La colonia', true) : '',
     city: touched.value.city ? validateLocationText(city.value, 'La ciudad o municipio', true) : '',
+    state: touched.value.state ? validateLocationText(state.value, 'El estado o departamento', true) : '',
+    postalCode: touched.value.postalCode && !/^\d{5}$/.test(postalCode.value.trim())
+      ? 'El código postal debe contener cinco dígitos.'
+      : '',
     referencePoint: touched.value.referencePoint ? validateOptionalNotes(referencePoint.value) : '',
     password: touched.value.password ? validatePassword(password.value, { isLogin: false }) : '',
     confirmPassword: confirmErr,
@@ -61,7 +76,7 @@ const passwordStrength = computed(() => {
   const val = password.value || '';
   if (!val) return { label: '', color: 'bg-outline-variant', width: '0%' };
   let score = 0;
-  if (val.length >= 8) score += 1;
+  if (val.length >= 10) score += 1;
   if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score += 1;
   if (/\d/.test(val)) score += 1;
   if (/[^a-zA-Z0-9]/.test(val)) score += 1;
@@ -87,7 +102,11 @@ const handleRegister = async () => {
     validateEmail(email.value, { strict: true }),
     validatePhone(phone.value),
     validateAddress(addressLine.value),
+    exteriorNumber.value.trim() ? '' : 'El número exterior es obligatorio.',
+    validateLocationText(neighborhood.value, 'La colonia', true),
     validateLocationText(city.value, 'La ciudad o municipio', true),
+    validateLocationText(state.value, 'El estado o departamento', true),
+    /^\d{5}$/.test(postalCode.value.trim()) ? '' : 'El código postal debe contener cinco dígitos.',
     validateOptionalNotes(referencePoint.value),
     validatePassword(password.value, { isLogin: false }),
     password.value !== confirmPassword.value ? 'Las contraseñas no coinciden.' : '',
@@ -101,16 +120,18 @@ const handleRegister = async () => {
   try {
     const cleanEmail = email.value.trim().toLowerCase();
     await authStore.register({
-      full_name: fullname.value.trim(),
-      username: cleanEmail,
+      name: fullname.value.trim(),
       email: cleanEmail,
       phone: phone.value.trim(),
-      address_line: addressLine.value.trim(),
-      city: city.value.trim(),
-      department: city.value.trim(),
-      reference_point: referencePoint.value.trim(),
-      role_id: Number(roleId.value),
       password: password.value,
+      address: {
+        street: addressLine.value.trim(),
+        exteriorNumber: exteriorNumber.value.trim(),
+        neighborhood: neighborhood.value.trim(),
+        city: city.value.trim(),
+        state: state.value.trim(),
+        postalCode: postalCode.value.trim(),
+      },
     });
 
     router.push({
@@ -243,7 +264,7 @@ const handleRegister = async () => {
 
             <div>
               <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="address_line">
-                Dirección Física *
+                Calle o avenida *
               </label>
               <div class="relative">
                 <span class="material-symbols-outlined absolute left-3 top-2.5 text-outline text-xl pointer-events-none">location_on</span>
@@ -264,6 +285,23 @@ const handleRegister = async () => {
                 ></textarea>
               </div>
               <p v-if="fieldErrors.addressLine" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.addressLine }}</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="exterior_number">
+                  Número Exterior *
+                </label>
+                <input id="exterior_number" v-model="exteriorNumber" required @blur="touched.exteriorNumber = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <p v-if="fieldErrors.exteriorNumber" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.exteriorNumber }}</p>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="neighborhood">
+                  Colonia *
+                </label>
+                <input id="neighborhood" v-model="neighborhood" required @blur="touched.neighborhood = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <p v-if="fieldErrors.neighborhood" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.neighborhood }}</p>
+              </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -292,6 +330,22 @@ const handleRegister = async () => {
               </div>
 
               <div>
+                <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="state">
+                  Estado o Departamento *
+                </label>
+                <input id="state" v-model="state" required @blur="touched.state = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <p v-if="fieldErrors.state" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.state }}</p>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="postal_code">
+                  Código Postal (5 dígitos) *
+                </label>
+                <input id="postal_code" v-model="postalCode" inputmode="numeric" pattern="[0-9]{5}" required @blur="touched.postalCode = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <p v-if="fieldErrors.postalCode" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.postalCode }}</p>
+              </div>
+
+              <div>
                 <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="reference_point">
                   Punto de Referencia (Opcional)
                 </label>
@@ -313,40 +367,6 @@ const handleRegister = async () => {
                   />
                 </div>
                 <p v-if="fieldErrors.referencePoint" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.referencePoint }}</p>
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1.5">
-                Tipo de Cuenta
-              </label>
-              <div class="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  @click="roleId = 1"
-                  :class="[
-                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 px-3 text-sm font-semibold transition cursor-pointer',
-                    roleId === 1
-                      ? 'border-primary bg-primary-fixed text-on-primary-fixed shadow-xs'
-                      : 'border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container-low',
-                  ]"
-                >
-                  <span class="material-symbols-outlined text-lg">person</span>
-                  Cliente
-                </button>
-                <button
-                  type="button"
-                  @click="roleId = 3"
-                  :class="[
-                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 px-3 text-sm font-semibold transition cursor-pointer',
-                    roleId === 3
-                      ? 'border-primary bg-primary-fixed text-on-primary-fixed shadow-xs'
-                      : 'border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container-low',
-                  ]"
-                >
-                  <span class="material-symbols-outlined text-lg">two_wheeler</span>
-                  Moto / Repartidor
-                </button>
               </div>
             </div>
 

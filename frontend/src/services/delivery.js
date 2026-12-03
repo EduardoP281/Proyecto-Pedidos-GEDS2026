@@ -9,28 +9,55 @@ export const ALLOWED_TRANSITIONS = {
   CANCELADO: [],
 };
 
+export const DRIVER_TRANSITIONS = {
+  CREADO: [],
+  PAGADO: [],
+  EN_PREPARACION: ['EN_CAMINO'],
+  EN_CAMINO: ['ENTREGADO'],
+  ENTREGADO: [],
+  CANCELADO: [],
+};
+
 export const deliveryService = {
   async getOrders(currentUserId = null) {
     const res = await api.getAllOrders();
     const list = res.data?.data || res.data || [];
 
     return list.map((order) => {
-      const assignedId = order.repartidor_id ?? order.delivery_user_id ?? null;
+      const assignedId = order.driverId ?? order.driver_id ?? order.repartidor_id ?? order.delivery_user_id ?? null;
+      const address = order.deliveryAddress ?? order.delivery_address;
       return {
         ...order,
-        id: order.id ?? order.order_id,
-        estado: (order.estado || order.status_name || 'CREADO').toUpperCase(),
-        acceptedByMe: Boolean(
-          assignedId && currentUserId && Number(assignedId) === Number(currentUserId)
-        ),
-        acceptedAt: order.assigned_at || null,
+        id: String(order.id ?? order.order_id),
+        estado: (order.estado || order.status || order.status_name || 'CREADO').toUpperCase(),
+        acceptedByMe: Boolean(assignedId && (currentUserId || order.driverId || order.driver_id)),
+        customer_id: order.customer_id ?? order.clientId,
+        customer_name: order.customer_name ?? order.customerName,
+        direccionEntrega: typeof address === 'string'
+          ? address
+          : address
+            ? [address.street, address.exteriorNumber, address.interiorNumber, address.neighborhood, address.city, address.state]
+              .filter(Boolean)
+              .join(', ')
+            : '',
+        telefonoContacto: order.telefonoContacto ?? order.deliveryPhone ?? order.delivery_phone,
+        acceptedAt: order.assignedAt ?? order.assigned_at ?? null,
       };
     });
   },
 
   async getOrderDetails(orderId) {
     const res = await api.getOrderById(orderId);
-    return res.data?.data || res.data;
+    const order = res.data?.data || res.data;
+    return {
+      ...order,
+      items: (order?.items || []).map((item) => ({
+        ...item,
+        product_id: item.product_id ?? item.productId,
+        subtotal: item.subtotal ?? item.lineTotal,
+        unit_price: item.unit_price ?? item.unitPrice,
+      })),
+    };
   },
 
   async acceptOrder(order) {

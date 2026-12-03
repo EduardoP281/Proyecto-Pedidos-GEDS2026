@@ -41,7 +41,7 @@ const populateFromUser = (user) => {
   if (!user) return;
   fullName.value = user.full_name || '';
   phone.value = user.phone || '';
-  addressLine.value = user.default_address?.address_line || user.address || '';
+  addressLine.value = user.address?.street || '';
   city.value = user.default_address?.city || '';
   referencePoint.value = user.default_address?.reference_point || '';
 };
@@ -75,13 +75,18 @@ const saveProfile = async () => {
 
   saving.value = true;
   try {
+    const savedAddress = authStore.user?.address;
+    if (!savedAddress) {
+      throw new Error('No se encontró una dirección completa para actualizar.');
+    }
     await authStore.updateProfile({
       full_name: fullName.value.trim(),
       phone: phone.value.trim(),
-      address_line: addressLine.value.trim(),
-      city: city.value.trim(),
-      department: city.value.trim(),
-      reference_point: referencePoint.value.trim(),
+      address: {
+        ...savedAddress,
+        street: addressLine.value.trim(),
+        city: city.value.trim(),
+      },
     });
     successMessage.value = 'Tus datos personales y dirección de entrega fueron actualizados.';
   } catch (err) {

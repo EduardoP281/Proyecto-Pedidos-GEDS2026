@@ -5,8 +5,20 @@ export const ordersService = {
     return api.post('/orders', orderData);
   },
 
-  getMyOrders() {
-    return api.get('/orders/my-orders');
+  async getMyOrders() {
+    const response = await api.get('/orders');
+    const orders = response.data?.data;
+    if (Array.isArray(orders)) {
+      response.data.data = orders.map((order) => ({
+        ...order,
+        order_id: order.order_id ?? order.id,
+        estado: order.estado ?? order.status,
+        status_name: order.status_name ?? order.status,
+        updated_at: order.updated_at ?? order.updatedAt,
+        created_at: order.created_at ?? order.createdAt,
+      }));
+    }
+    return response;
   },
 
   getOrderById(id) {
@@ -19,6 +31,6 @@ export const ordersService = {
   },
 
   updateOrderStatus(id, nuevoEstado) {
-    return api.patch(`/orders/${id}/status`, { estado: nuevoEstado });
+    return api.patch(`/orders/${id}/status`, { status: nuevoEstado });
   },
 };

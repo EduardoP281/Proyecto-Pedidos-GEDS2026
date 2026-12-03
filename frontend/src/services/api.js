@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { useTelemetryStore } from '../stores/telemetry';
 
-const DEFAULT_API_URL = 'https://backend-development-8ce5.up.railway.app/api';
+const DEFAULT_API_URL = 'http://localhost:3000/api';
 
 const normalizeApiBaseUrl = (value) => {
   if (!value) return '';
@@ -33,9 +33,12 @@ const getApiBaseUrl = () => {
 
 const generateCorrelationId = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `cli-${crypto.randomUUID()}`;
+    return crypto.randomUUID();
   }
-  return `cli-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
+    const random = Math.random() * 16 | 0;
+    return (character === 'x' ? random : (random & 0x3 | 0x8)).toString(16);
+  });
 };
 
 const extractCorrelationId = (headers = {}, data = null, fallback = null) => {
@@ -69,8 +72,8 @@ api.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${token}`;
   }
 
-  const correlationId = config.headers['X-Correlation-Id'] || generateCorrelationId();
-  config.headers['X-Correlation-Id'] = correlationId;
+  const correlationId = config.headers['X-Correlation-ID'] || generateCorrelationId();
+  config.headers['X-Correlation-ID'] = correlationId;
   config.metadata = {
     startTime: performance.now(),
     correlationId,
@@ -148,7 +151,14 @@ api.interceptors.response.use(
 );
 
 api.getCategories = async () => {
-  return api.get('/categories');
+  const response = await api.get('/categories');
+  if (Array.isArray(response.data?.data)) {
+    response.data.data = response.data.data.map((category) => ({
+      ...category,
+      category_id: category.category_id ?? category.id,
+    }));
+  }
+  return response;
 };
 
 api.createCategory = async (data) => {
@@ -164,8 +174,16 @@ api.deleteCategory = async (id) => {
 };
 
 api.getProducts = async (categoryId = '') => {
-  const url = categoryId ? `/products?category_id=${categoryId}` : '/products';
-  return api.get(url);
+  const url = categoryId ? `/products?category_id=${encodeURIComponent(categoryId)}` : '/products';
+  const response = await api.get(url);
+  if (Array.isArray(response.data?.data)) {
+    response.data.data = response.data.data.map((product) => ({
+      ...product,
+      product_id: product.product_id ?? product.id,
+      category_id: product.category_id ?? product.categoryId,
+    }));
+  }
+  return response;
 };
 
 api.createProduct = async (data) => {
@@ -182,6 +200,18 @@ api.deleteProduct = async (id) => {
 
 api.getAllOrders = async () => {
   return api.get('/orders');
+};
+
+api.getDrivers = async () => {
+  return api.get('/drivers');
+};
+
+api.getClients = async () => {
+  return api.get('/clients');
+};
+
+api.assignOrder = async (orderId, driverId) => {
+  return api.patch(`/orders/${encodeURIComponent(orderId)}/assign`, { driverId });
 };
 
 api.getOrderById = async (id) => {
