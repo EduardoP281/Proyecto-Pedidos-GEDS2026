@@ -38,42 +38,66 @@ const showCategoryModal = ref(false);
 const editingCategory = ref(null);
 const categoryForm = ref({ name: '', description: '' });
 
-// Cargar toda la información del servidor
+const extractList = (settledResult) => {
+  if (settledResult.status !== 'fulfilled') return [];
+  const res = settledResult.value;
+  if (Array.isArray(res?.data?.data)) return res.data.data;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res)) return res;
+  return [];
+};
+
+// Cargar toda la información del servidor de forma independiente
 const loadData = async () => {
   loading.value = true;
   try {
-    const [catRes, prodRes, ordRes, driverRes] = await Promise.all([
+    const [catRes, prodRes, ordRes, driverRes] = await Promise.allSettled([
       api.getCategories(),
       api.getProducts(),
       api.getAllOrders(),
       api.getDrivers(),
     ]);
 
-    if (catRes?.status === 200 && catRes.data?.success) categories.value = catRes.data.data || [];
-    if (prodRes?.status === 200 && prodRes.data?.success) products.value = prodRes.data.data || [];
-    if (driverRes?.status === 200 && driverRes.data?.success) {
-      drivers.value = (driverRes.data.data || []).filter((driver) => driver.isAvailable);
-    }
-    if (ordRes?.status === 200 && ordRes.data?.success) {
-      orders.value = (ordRes.data.data || []).map((o) => ({
-        ...o,
-        id: o.id ?? o.order_id,
-        estado: (o.estado || o.status || o.status_name || 'CREADO').toUpperCase(),
-        customer_name: o.customer_name ?? o.customerName,
-        customer_id: o.customer_id ?? o.clientId,
-        created_at: o.created_at ?? o.createdAt,
-        direccionEntrega: typeof (o.deliveryAddress ?? o.delivery_address) === 'string'
-          ? (o.deliveryAddress ?? o.delivery_address)
-          : [o.deliveryAddress?.street, o.deliveryAddress?.exteriorNumber, o.deliveryAddress?.neighborhood, o.deliveryAddress?.city]
-            .filter(Boolean)
-            .join(', '),
-        telefonoContacto: o.telefonoContacto ?? o.deliveryPhone,
-      }));
-    }
+    categories.value = extractList(catRes).map((c) => ({
+      ...c,
+      category_id: c.category_id ?? c.id,
+      name: c.name ?? c.nombre ?? '',
+      description: c.description ?? c.descripcion ?? '',
+    }));
 
-    const usersResult = await usersService.getUsersSummary(orders.value);
-    users.value = usersResult.users;
-    usersUsingFallback.value = usersResult.usingFallback;
+    products.value = extractList(prodRes).map((p) => ({
+      ...p,
+      product_id: p.product_id ?? p.id,
+      category_id: p.category_id ?? p.categoryId ?? '',
+      name: p.name ?? p.nombre ?? '',
+      price: Number(p.price ?? p.precio ?? 0),
+      stock: Number(p.stock ?? 0),
+    }));
+
+    drivers.value = extractList(driverRes).filter((driver) => driver.isAvailable !== false);
+
+    orders.value = extractList(ordRes).map((o) => ({
+      ...o,
+      id: o.id ?? o.order_id,
+      estado: (o.estado || o.status || o.status_name || 'CREADO').toUpperCase(),
+      customer_name: o.customer_name ?? o.customerName,
+      customer_id: o.customer_id ?? o.clientId,
+      created_at: o.created_at ?? o.createdAt,
+      direccionEntrega: typeof (o.deliveryAddress ?? o.delivery_address) === 'string'
+        ? (o.deliveryAddress ?? o.delivery_address)
+        : [o.deliveryAddress?.street, o.deliveryAddress?.exteriorNumber, o.deliveryAddress?.neighborhood, o.deliveryAddress?.city]
+          .filter(Boolean)
+          .join(', '),
+      telefonoContacto: o.telefonoContacto ?? o.deliveryPhone,
+    }));
+
+    try {
+      const usersResult = await usersService.getUsersSummary(orders.value);
+      users.value = usersResult.users;
+      usersUsingFallback.value = usersResult.usingFallback;
+    } catch {
+      users.value = [];
+    }
   } catch (e) {
     console.error('Error al cargar datos:', e);
   } finally {
@@ -201,7 +225,7 @@ const getAllowedNextStatuses = (currentStatus) => {
 
 // --- LÓGICA DE CATEGORÍAS ---
 const getCategoryName = (id) => {
-  const cat = categories.value.find((c) => c.category_id === id);
+  const cat = categories.value.find((c) => Number(c.category_id) === Number(id));
   return cat ? cat.name : 'N/A';
 };
 
@@ -228,7 +252,7 @@ const saveCategory = async () => {
     showCategoryModal.value = false;
     await loadData();
   } catch (error) {
-    alert(error.message || 'Error al guardar la categoría');
+    alert(error.response?.data?.error || error.message || 'Error al guardar la categoría');
   }
 };
 
@@ -238,7 +262,7 @@ const deleteCategory = async (id) => {
       await api.deleteCategory(id);
       await loadData();
     } catch (error) {
-      alert(error.message || 'Error al eliminar categoría');
+      alert(error.response?.data?.error || error.message || 'Error al eliminar categoría');
     }
   }
 };
@@ -249,7 +273,14 @@ const openProductModal = (product = null) => {
   if (product) {
     productForm.value = { ...product };
   } else {
-    productForm.value = { name: '', description: '', price: 0, stock: 0, category_id: '', image_url: '' };
+    productForm.value = {
+      name: '',
+      description: '',
+      price: 0,
+      stock: 0,
+      category_id: categories.value[0]?.category_id || '',
+      image_url: '',
+    };
   }
   showProductModal.value = true;
 };
@@ -270,7 +301,7 @@ const saveProduct = async () => {
     showProductModal.value = false;
     await loadData();
   } catch (error) {
-    alert(error.message || 'Error al guardar el producto');
+    alert(error.response?.data?.error || error.message || 'Error al guardar el producto');
   }
 };
 
@@ -280,7 +311,7 @@ const deleteProduct = async (id) => {
       await api.deleteProduct(id);
       await loadData();
     } catch (error) {
-      alert(error.message || 'Error al eliminar producto');
+      alert(error.response?.data?.error || error.message || 'Error al eliminar producto');
     }
   }
 };
