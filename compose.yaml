@@ -1,0 +1,28 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en el entorno o archivo .env}
+      DB_PATH: /data/pedidos.db
+      CORS_ORIGIN: ${CORS_ORIGIN:?Defina CORS_ORIGIN en el entorno o archivo .env}
+    volumes:
+      - pedidos-data:/data
+    ports:
+      - "${API_PORT:-3000}:3000"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  pedidos-data:

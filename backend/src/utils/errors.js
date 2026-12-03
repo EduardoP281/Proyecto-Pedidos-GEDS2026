@@ -27,3 +27,17 @@ export class NotFoundError extends AppError {
     this.name = 'NotFoundError';
   }
 }
+
+export class AuthenticationError extends AppError {
+  constructor(message = 'Se requiere una sesión válida.') {
+    super(message, 401, 'UNAUTHORIZED');
+    this.name = 'AuthenticationError';
+  }
+}
+
+export class AuthorizationError extends AppError {
+  constructor(message = 'No tiene permisos para realizar esta operación.') {
+    super(message, 403, 'FORBIDDEN');
+    this.name = 'AuthorizationError';
+  }
+}

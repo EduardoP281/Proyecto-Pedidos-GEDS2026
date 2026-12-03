@@ -55,7 +55,7 @@ export class OrderRepository {
     throw new Error('OrderRepository.create() not implemented');
   }
 
-  async updateStatus() {
+  async updateStatus(_id, _expectedStatus, _nextStatus) {
     throw new Error('OrderRepository.updateStatus() not implemented');
   }
 }

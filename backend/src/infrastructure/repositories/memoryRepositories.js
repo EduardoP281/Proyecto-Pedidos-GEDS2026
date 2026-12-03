@@ -19,20 +19,20 @@ export class MemoryCategoryRepository extends CategoryRepository {
     this.items = initialData.map((item) => ({ ...item }));
   }
 
-  async list() {
+  list() {
     return [...this.items];
   }
 
-  async getById(id) {
+  getById(id) {
     return this.items.find((item) => item.id === id) ?? null;
   }
 
-  async create(category) {
+  create(category) {
     this.items.push({ ...category, id: category.id ?? randomUUID() });
     return this.items.at(-1);
   }
 
-  async update(category) {
+  update(category) {
     const index = this.items.findIndex((item) => item.id === category.id);
 
     if (index === -1) {
@@ -43,7 +43,7 @@ export class MemoryCategoryRepository extends CategoryRepository {
     return this.items[index];
   }
 
-  async remove(id) {
+  remove(id) {
     const index = this.items.findIndex((item) => item.id === id);
 
     if (index === -1) {
@@ -61,24 +61,24 @@ export class MemoryProductRepository extends ProductRepository {
     this.items = initialData.map((item) => ({ ...item }));
   }
 
-  async list() {
+  list() {
     return [...this.items];
   }
 
-  async listByCategory(categoryId) {
+  listByCategory(categoryId) {
     return this.items.filter((item) => item.categoryId === categoryId);
   }
 
-  async getById(id) {
+  getById(id) {
     return this.items.find((item) => item.id === id) ?? null;
   }
 
-  async create(product) {
+  create(product) {
     this.items.push({ ...product, id: product.id ?? randomUUID() });
     return this.items.at(-1);
   }
 
-  async update(product) {
+  update(product) {
     const index = this.items.findIndex((item) => item.id === product.id);
 
     if (index === -1) {
@@ -89,7 +89,7 @@ export class MemoryProductRepository extends ProductRepository {
     return this.items[index];
   }
 
-  async remove(id) {
+  remove(id) {
     const index = this.items.findIndex((item) => item.id === id);
 
     if (index === -1) {
@@ -107,23 +107,23 @@ export class MemoryOrderRepository extends OrderRepository {
     this.items = [];
   }
 
-  async list() {
+  list() {
     return [...this.items];
   }
 
-  async getById(id) {
+  getById(id) {
     return this.items.find((item) => item.id === id) ?? null;
   }
 
-  async create(order) {
+  create(order) {
     this.items.push({ ...order, id: order.id ?? randomUUID() });
     return this.items.at(-1);
   }
 
-  async updateStatus(id, nextStatus) {
+  updateStatus(id, expectedStatus, nextStatus) {
     const index = this.items.findIndex((item) => item.id === id);
 
-    if (index === -1) {
+    if (index === -1 || this.items[index].status !== expectedStatus) {
       return null;
     }
 
@@ -137,9 +137,17 @@ export class MemoryTransactionManager {
     this.categoryRepository = categoryRepository;
     this.productRepository = productRepository;
     this.orderRepository = orderRepository;
+    this.queue = Promise.resolve();
   }
 
   async withTransaction(callback) {
+    let release;
+    const previousTransaction = this.queue;
+    this.queue = new Promise((resolve) => {
+      release = resolve;
+    });
+    await previousTransaction;
+
     const snapshot = {
       categories: JSON.parse(JSON.stringify(this.categoryRepository.items)),
       products: JSON.parse(JSON.stringify(this.productRepository.items)),
@@ -153,6 +161,8 @@ export class MemoryTransactionManager {
       this.productRepository.items = JSON.parse(JSON.stringify(snapshot.products));
       this.orderRepository.items = JSON.parse(JSON.stringify(snapshot.orders));
       throw error;
+    } finally {
+      release();
     }
   }
 }

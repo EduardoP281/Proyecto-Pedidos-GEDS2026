@@ -3,25 +3,54 @@ import cors from 'cors';
 import { createRepositories } from './infrastructure/repositories/repositoryFactory.js';
 import { buildCatalogRoutes } from './api/routes/catalogRoutes.js';
 import { buildOrderRoutes } from './api/routes/orderRoutes.js';
+import { buildIdentityRoutes } from './api/routes/identityRoutes.js';
 import errorHandler from './api/middleware/errorHandler.js';
+import { requestContext } from './api/middleware/requestContext.js';
+import { config } from './config/environment.js';
+import { logger } from './utils/logger.js';
 
-export function createApp() {
+export function createApp({ repositories = createRepositories(), orderEventPublisher } = {}) {
   const app = express();
-  const repositories = createRepositories();
+  if (!orderEventPublisher) {
+    logger.warn('websocket.publisher_unavailable');
+  }
 
-  app.use(cors());
-  app.use(express.json());
+  app.use(requestContext);
+  app.use(cors({ origin: config.corsOrigin, exposedHeaders: ['X-Correlation-ID'] }));
+  app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/test', (_req, res) => {
     res.json({ success: true, data: { status: 'ok' } });
   });
 
-  app.get('/api/health', (_req, res) => {
+  const liveness = (_req, res) => {
     res.json({ success: true, data: { status: 'ok' } });
+  };
+
+  app.get(['/health/live', '/api/health', '/api/health/live'], liveness);
+  app.get(['/health/ready', '/api/health/ready'], (_req, res) => {
+    try {
+      if (typeof repositories.healthCheck !== 'function' || !repositories.healthCheck()) {
+        throw new Error('La base de datos no pasó la comprobación de disponibilidad.');
+      }
+
+      res.json({ success: true, data: { status: 'ready' } });
+    } catch (error) {
+      logger.error('health.readiness_failed', {
+        correlationId: res.getHeader('X-Correlation-ID'),
+        error: error?.message ?? String(error),
+      });
+      res.status(503).json({
+        success: false,
+        error: { code: 'NOT_READY', message: 'El servicio no está listo.' },
+        correlationId: res.getHeader('X-Correlation-ID'),
+      });
+    }
   });
 
   app.use('/api', buildCatalogRoutes(repositories));
-  app.use('/api', buildOrderRoutes(repositories));
+  app.use('/api', buildIdentityRoutes(repositories));
+  app.use('/api', buildOrderRoutes({ ...repositories, orderEventPublisher }));
 
   app.use((req, res) => {
     res.status(404).json({
@@ -35,7 +64,6 @@ export function createApp() {
 
   app.use(errorHandler);
 
+  app.locals.repositories = repositories;
   return app;
 }
-
-export default createApp();
