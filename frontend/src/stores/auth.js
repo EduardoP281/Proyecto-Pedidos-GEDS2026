@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import api from '../services/api';
 import { useNotificationsStore } from './notifications';
+import { useCartStore } from './cart';
 
 const ROLE_IDS = { CLIENT: 1, ADMIN: 2, DRIVER: 3 };
 const unwrapResponse = (response) => response.data?.data ?? response.data;
@@ -94,10 +95,12 @@ export const useAuthStore = defineStore('auth', {
         localStorage.setItem('token', token);
         localStorage.setItem('user', JSON.stringify(user));
 
+        const cartStore = useCartStore();
+        cartStore.syncForUser(user.user_id);
+
         const notifications = useNotificationsStore();
         notifications.initRealtime(token, user);
 
-        // Cargar perfil completo (incluyendo dirección predeterminada de customer_addresses)
         await this.fetchProfile();
 
         return payload;
@@ -131,6 +134,8 @@ export const useAuthStore = defineStore('auth', {
         if (current && (current.user_id || current.id)) {
           this.user = normalizeUser({ ...(this.user || {}), ...current }, current.profile);
           localStorage.setItem('user', JSON.stringify(this.user));
+          const cartStore = useCartStore();
+          cartStore.syncForUser(this.user.user_id);
         }
         return this.user;
       } catch {
@@ -174,6 +179,11 @@ export const useAuthStore = defineStore('auth', {
       this.user = null;
       localStorage.removeItem('token');
       localStorage.removeItem('user');
+      localStorage.removeItem('cart_items');
+
+      const cartStore = useCartStore();
+      cartStore.syncForUser(null);
+
       window.location.href = '/login';
     },
   },

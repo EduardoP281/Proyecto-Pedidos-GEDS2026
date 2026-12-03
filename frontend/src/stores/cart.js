@@ -1,10 +1,28 @@
 import { defineStore } from 'pinia';
 
-const readCart = () => {
+const getStorageKey = (explicitUserId = null) => {
+  if (explicitUserId !== null && explicitUserId !== undefined) {
+    return `cart_items_user_${explicitUserId}`;
+  }
   try {
-    const raw = localStorage.getItem('cart_items');
+    const rawUser = localStorage.getItem('user');
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const uid = parsed?.user_id ?? parsed?.id;
+      if (uid) return `cart_items_user_${uid}`;
+    }
+  } catch {
+    // Ignorar error de lectura de localStorage
+  }
+  return 'cart_items_guest';
+};
+
+const readCart = (explicitUserId = null) => {
+  try {
+    const key = getStorageKey(explicitUserId);
+    const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : [];
-  } catch (error) {
+  } catch {
     return [];
   }
 };
@@ -12,6 +30,7 @@ const readCart = () => {
 export const useCartStore = defineStore('cart', {
   state: () => ({
     items: readCart(),
+    activeKey: getStorageKey(),
   }),
   getters: {
     itemCount: (state) => state.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
@@ -35,11 +54,24 @@ export const useCartStore = defineStore('cart', {
     })),
   },
   actions: {
+    syncForUser(userId = null) {
+      const nextKey = getStorageKey(userId);
+      this.activeKey = nextKey;
+      this.items = readCart(userId);
+    },
     persist() {
-      localStorage.setItem('cart_items', JSON.stringify(this.items));
+      const key = getStorageKey();
+      this.activeKey = key;
+      localStorage.setItem(key, JSON.stringify(this.items));
     },
     addItem(product, quantity = 1) {
       if (!product) return false;
+
+      // Garantizar que leemos el carrito del usuario activo antes de modificar
+      const currentKey = getStorageKey();
+      if (this.activeKey !== currentKey) {
+        this.syncForUser();
+      }
 
       const existing = this.items.find((item) => item.product.product_id === product.product_id);
       const qtyToAdd = Number(quantity) || 1;
