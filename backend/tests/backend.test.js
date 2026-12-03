@@ -477,6 +477,7 @@ test('REST identity, role permissions, order assignment and history work togethe
     },
   })).status, 403);
   assert.equal((await request('/admins', { token: adminSession.token })).status, 200);
+  assert.equal((await request('/users', { token: adminSession.token })).status, 200);
   const selfClient = await request(`/clients/${client.id}`, { token: clientSession.token });
   assert.equal(selfClient.status, 200);
   const clientUpdate = await request(`/clients/${client.id}`, {
@@ -520,6 +521,7 @@ test('REST identity, role permissions, order assignment and history work togethe
   const order = (await createdOrder.json()).data;
   assert.equal(order.clientId, client.id);
   assert.equal(order.deliveryPhone, '+525512345681');
+  assert.equal((await request('/orders/my-orders', { token: clientSession.token })).status, 200);
   assert.equal((await repositories.productRepository.getById('prod-rbac')).stock, 3);
 
   const orderView = await request(`/orders/${order.id}`, { token: clientSession.token });
@@ -561,6 +563,10 @@ test('REST identity, role permissions, order assignment and history work togethe
   });
   assert.equal(assigned.status, 200);
   assert.equal((await assigned.json()).data.driverId, driver.id);
+  assert.equal((await request(`/orders/${order.id}/accept`, {
+    token: driverSession.token,
+    method: 'POST',
+  })).status, 409);
   assert.equal((await request('/orders', { token: driverSession.token })).status, 200);
   assert.equal((await request(`/drivers/${driver.id}`, {
     token: adminSession.token,

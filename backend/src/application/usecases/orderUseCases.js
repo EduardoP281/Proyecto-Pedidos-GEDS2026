@@ -179,6 +179,20 @@ export async function assignOrder(orderRepository, identityRepository, orderId, 
   return assignedOrder;
 }
 
+export async function acceptOrder(orderRepository, identityRepository, orderId, actor) {
+  if (actor.role !== USER_ROLE.DRIVER) {
+    throw new AuthorizationError('Solo un repartidor puede aceptar un pedido.');
+  }
+  const driver = await identityRepository.getDriverByUserId(actor.id);
+  if (!driver || !driver.isActive) {
+    throw new NotFoundError('Repartidor no encontrado o inactivo.');
+  }
+  if (!driver.isAvailable) {
+    throw new DomainConflictError('El repartidor ya tiene una entrega activa.');
+  }
+  return assignOrder(orderRepository, identityRepository, orderId, driver.id, { id: actor.id });
+}
+
 export async function updateOrderDetails(orderRepository, orderId, payload, actor) {
   if (![USER_ROLE.ADMIN, USER_ROLE.CLIENT].includes(actor.role)) {
     throw new AuthorizationError();

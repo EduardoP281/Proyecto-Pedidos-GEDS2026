@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  acceptOrder,
   assignOrder,
   createOrder,
   deleteOrder,
@@ -28,6 +29,11 @@ export function buildOrderRoutes({
   const adminsOnly = [authenticate, requireRoles(USER_ROLE.ADMIN)];
 
   router.get('/orders', authenticate, asyncRoute(async (req, res) => {
+    const orders = await listOrders(orderRepository, req.user);
+    res.json({ success: true, data: orders });
+  }));
+
+  router.get('/orders/my-orders', authenticate, asyncRoute(async (req, res) => {
     const orders = await listOrders(orderRepository, req.user);
     res.json({ success: true, data: orders });
   }));
@@ -80,6 +86,13 @@ export function buildOrderRoutes({
   router.patch('/orders/:id/assign', ...adminsOnly, asyncRoute(async (req, res) => {
     const driverId = req.body.driverId ?? req.body.driver_id ?? req.body.repartidorId;
     const order = await assignOrder(orderRepository, identityRepository, req.params.id, driverId, req.user);
+    orderEventPublisher?.publishOrderStatusUpdated(order, req.correlationId);
+    res.json({ success: true, data: order });
+  }));
+
+  router.post('/orders/:id/accept', authenticate, requireRoles(USER_ROLE.DRIVER), asyncRoute(async (req, res) => {
+    const order = await acceptOrder(orderRepository, identityRepository, req.params.id, req.user);
+    orderEventPublisher?.publishOrderStatusUpdated(order, req.correlationId);
     res.json({ success: true, data: order });
   }));
 

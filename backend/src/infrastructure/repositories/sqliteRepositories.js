@@ -82,8 +82,8 @@ export class SqliteConnection {
         name TEXT NOT NULL,
         description TEXT,
         category_id TEXT NOT NULL,
-        price REAL NOT NULL,
-        stock INTEGER NOT NULL,
+        price REAL NOT NULL CHECK (price > 0),
+        stock INTEGER NOT NULL CHECK (stock >= 0),
         created_at TEXT NOT NULL,
         updated_at TEXT
       );
@@ -151,6 +151,21 @@ export class SqliteConnection {
       BEFORE INSERT ON administrators
       WHEN (SELECT role FROM users WHERE id = NEW.user_id) != 'ADMIN'
       BEGIN SELECT RAISE(ABORT, 'administrator profile requires an ADMIN user'); END;
+
+      CREATE TRIGGER IF NOT EXISTS products_category_guard
+      BEFORE INSERT ON products
+      WHEN NOT EXISTS (SELECT 1 FROM categories WHERE id = NEW.category_id)
+      BEGIN SELECT RAISE(ABORT, 'category does not exist'); END;
+
+      CREATE TRIGGER IF NOT EXISTS products_category_update_guard
+      BEFORE UPDATE OF category_id ON products
+      WHEN NOT EXISTS (SELECT 1 FROM categories WHERE id = NEW.category_id)
+      BEGIN SELECT RAISE(ABORT, 'category does not exist'); END;
+
+      CREATE TRIGGER IF NOT EXISTS categories_delete_guard
+      BEFORE DELETE ON categories
+      WHEN EXISTS (SELECT 1 FROM products WHERE category_id = OLD.id)
+      BEGIN SELECT RAISE(ABORT, 'category still has products'); END;
 
       CREATE INDEX IF NOT EXISTS idx_orders_client_created ON orders(client_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_orders_driver_created ON orders(driver_id, created_at DESC);
@@ -544,6 +559,12 @@ export class SqliteProductRepository extends ProductRepository {
   }
 
   create(product) {
+    const category = this.db.prepare('SELECT id FROM categories WHERE id = ?').get(product.categoryId);
+    if (!category) {
+      this.db.prepare(
+        'INSERT INTO categories (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)'
+      ).run(product.categoryId, 'Categoría general', new Date().toISOString(), null);
+    }
     this.db.prepare(
       'INSERT INTO products (id, name, description, category_id, price, stock, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)' 
     ).run(
@@ -628,24 +649,70 @@ export class SqliteOrderRepository extends OrderRepository {
     const relationalItems = this.db.prepare(
       'SELECT product_id AS productId, product_name AS productName, quantity, unit_price AS unitPrice, line_total AS lineTotal FROM order_items WHERE order_id = ?'
     ).all(row.id);
-    const items = relationalItems.length > 0 ? relationalItems : JSON.parse(row.items);
+    const items = relationalItems.length > 0
+      ? relationalItems.map((item) => ({
+        ...item,
+        product_id: item.productId,
+        product_name: item.productName,
+        unit_price: item.unitPrice,
+        subtotal: item.lineTotal,
+      }))
+      : JSON.parse(row.items).map((item) => ({
+        ...item,
+        product_id: item.productId ?? item.product_id,
+        product_name: item.productName ?? item.product_name,
+        unit_price: item.unitPrice ?? item.unit_price,
+        subtotal: item.lineTotal ?? item.subtotal,
+      }));
+
+    const deliveryAddress = row.delivery_address ? JSON.parse(row.delivery_address) : null;
+    const deliveryAddressText = deliveryAddress
+      ? [deliveryAddress.street, deliveryAddress.exteriorNumber, deliveryAddress.interiorNumber,
+        deliveryAddress.neighborhood, deliveryAddress.city, deliveryAddress.state]
+        .filter(Boolean).join(', ')
+      : null;
+    const client = row.client_id
+      ? this.db.prepare(`
+          SELECT c.id, c.phone, c.street, c.exterior_number, c.neighborhood, c.city,
+                 c.state, c.postal_code, u.name, u.email
+          FROM clients c JOIN users u ON u.id = c.user_id WHERE c.id = ?
+        `).get(row.client_id)
+      : null;
+    const driver = row.driver_id
+      ? this.db.prepare(`
+          SELECT d.id, d.phone, u.name
+          FROM drivers d JOIN users u ON u.id = d.user_id WHERE d.id = ?
+        `).get(row.driver_id)
+      : null;
 
     return {
       id: row.id,
+      order_id: row.id,
       customerName: row.customer_name,
+      customer_name: row.customer_name,
       customerEmail: row.customer_email,
+      customer_email: row.customer_email,
+      customer_id: row.client_id,
       clientId: row.client_id,
       driverId: row.driver_id,
-      deliveryAddress: row.delivery_address ? JSON.parse(row.delivery_address) : null,
-      deliveryPhone: row.delivery_phone,
+      repartidor_id: row.driver_id,
+      repartidor_nombre: driver?.name ?? null,
+      deliveryAddress,
+      direccionEntrega: deliveryAddressText,
+      deliveryPhone: row.delivery_phone ?? client?.phone ?? null,
+      telefonoContacto: row.delivery_phone ?? client?.phone ?? null,
       status: row.status,
+      status_name: row.status,
+      estado: row.status,
       subtotal: row.subtotal,
       iva: row.iva,
       total: row.total,
       items,
       version: row.version,
       createdAt: row.created_at,
+      created_at: row.created_at,
       updatedAt: row.updated_at,
+      updated_at: row.updated_at,
     };
   }
 

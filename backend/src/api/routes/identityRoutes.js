@@ -43,6 +43,31 @@ export function buildIdentityRoutes({ identityRepository, orderRepository }) {
     res.json({ success: true, data: { ...user, profile } });
   });
 
+  router.get('/users', ...adminsOnly, (_req, res) => {
+    const clients = identityRepository.listClients().map((client) => ({
+      ...client,
+      user_id: client.userId,
+      role_id: 1,
+      role_name: 'cliente',
+      full_name: client.name,
+    }));
+    const drivers = identityRepository.listDrivers().map((driver) => ({
+      ...driver,
+      user_id: driver.userId,
+      role_id: 3,
+      role_name: 'repartidor',
+      full_name: driver.name,
+    }));
+    const administrators = identityRepository.listAdministrators().map((administrator) => ({
+      ...administrator,
+      user_id: administrator.userId ?? administrator.id,
+      role_id: 2,
+      role_name: 'administrador',
+      full_name: administrator.name,
+    }));
+    res.json({ success: true, data: [...clients, ...drivers, ...administrators] });
+  });
+
   router.post('/clients/register', asyncRoute(async (req, res) => {
     const client = await registerClient(identityRepository, req.body);
     res.status(201).json({ success: true, data: client });
