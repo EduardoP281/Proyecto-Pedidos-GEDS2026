@@ -20,11 +20,14 @@ router.use('/auth', authRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/products', productRoutes);
 router.get('/users', verifyToken, authorizeRoles('admin'), getUsers);
+
 router.post('/orders', verifyToken, createOrder);
+router.get('/orders/my', verifyToken, getMyOrders);
 router.get('/orders/my-orders', verifyToken, getMyOrders);
-router.get('/orders/:id', verifyToken, getOrderById);
 router.get('/orders', verifyToken, authorizeRoles('admin', 'repartidor'), getAllOrders);
+router.get('/orders/:id', verifyToken, getOrderById);
 router.post('/orders/:id/accept', verifyToken, authorizeRoles('admin', 'repartidor'), acceptOrderDelivery);
 router.patch('/orders/:id/status', verifyToken, authorizeRoles('admin', 'repartidor'), updateOrderStatus);
+router.put('/orders/:id/status', verifyToken, authorizeRoles('admin', 'repartidor'), updateOrderStatus);
 
 export default router;
