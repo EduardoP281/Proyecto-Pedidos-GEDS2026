@@ -1,0 +1,11 @@
+{
+  "name": "proyecto-pedidos-geds2026",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:all": "node -e \"const { spawn } = require('child_process'); const run = (dir) => spawn('npm', ['--prefix', dir, 'run', 'dev'], { stdio: 'inherit', shell: true }); run('backend'); run('frontend');\"",
+    "build": "npm --prefix frontend run build"
+  }
+}
