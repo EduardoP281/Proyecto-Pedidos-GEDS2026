@@ -7,29 +7,55 @@ const unwrapResponse = (response) => response.data?.data ?? response.data;
 
 const normalizeUser = (user, profile = user?.profile) => {
   if (!user) return null;
-  const address = profile?.address ?? user.address ?? null;
-  const addressLine = address
-    ? [address.street, address.exteriorNumber, address.interiorNumber, address.neighborhood]
-      .filter(Boolean)
-      .join(', ')
-    : user.default_address?.address_line ?? user.address_line ?? '';
+
+  const rawAddress = profile?.address ?? user.address ?? null;
+  const defaultAddrObj = user.default_address ?? null;
+
+  const addressLine =
+    typeof rawAddress === 'string'
+      ? rawAddress
+      : rawAddress && typeof rawAddress === 'object'
+        ? [rawAddress.street, rawAddress.exteriorNumber, rawAddress.interiorNumber, rawAddress.neighborhood]
+            .filter(Boolean)
+            .join(', ')
+        : defaultAddrObj?.address_line ?? user.address_line ?? '';
+
+  const city =
+    defaultAddrObj?.city ??
+    (typeof rawAddress === 'object' ? rawAddress?.city : null) ??
+    user.city ??
+    '';
+
+  const department =
+    defaultAddrObj?.department ??
+    (typeof rawAddress === 'object' ? rawAddress?.state || rawAddress?.department : null) ??
+    user.department ??
+    '';
+
+  const referencePoint =
+    defaultAddrObj?.reference_point ??
+    (typeof rawAddress === 'object' ? rawAddress?.reference_point || rawAddress?.referencePoint : null) ??
+    user.reference_point ??
+    '';
 
   return {
     ...user,
     user_id: user.user_id ?? user.id,
     full_name: user.full_name ?? user.name ?? '',
-    role_id: Number(user.role_id) || ROLE_IDS[user.role] || null,
+    role_id: Number(user.role_id) || ROLE_IDS[user.role] || 1,
     phone: profile?.phone ?? user.phone ?? '',
-    client_id: profile?.id ?? user.client_id,
-    driver_id: profile?.id ?? user.driver_id,
-    address,
-    default_address: address
-      ? {
-        address_line: addressLine,
-        city: address.city,
-        reference_point: address.referencePoint ?? '',
-      }
-      : user.default_address,
+    address: addressLine,
+    address_line: addressLine,
+    city,
+    department,
+    reference_point: referencePoint,
+    default_address: {
+      ...(defaultAddrObj || {}),
+      address_line: addressLine,
+      city,
+      department,
+      reference_point: referencePoint,
+    },
   };
 };
 
@@ -71,6 +97,9 @@ export const useAuthStore = defineStore('auth', {
         const notifications = useNotificationsStore();
         notifications.initRealtime(token, user);
 
+        // Cargar perfil completo (incluyendo dirección predeterminada de customer_addresses)
+        await this.fetchProfile();
+
         return payload;
       } catch (err) {
         this.error = err.message;
@@ -97,9 +126,9 @@ export const useAuthStore = defineStore('auth', {
     async fetchProfile() {
       if (!this.token) return null;
       try {
-        const response = await api.get('/auth/me');
+        const response = await api.get('/auth/profile');
         const current = unwrapResponse(response);
-        if (current?.id) {
+        if (current && (current.user_id || current.id)) {
           this.user = normalizeUser({ ...(this.user || {}), ...current }, current.profile);
           localStorage.setItem('user', JSON.stringify(this.user));
         }
@@ -113,24 +142,25 @@ export const useAuthStore = defineStore('auth', {
       this.loading = true;
       this.error = null;
       try {
-        const clientId = this.user?.client_id;
-        if (!clientId) throw new Error('No se encontró el perfil de cliente para actualizar.');
-        const address = profileData.address ?? this.user.address;
-        if (!address) throw new Error('La dirección del perfil está incompleta.');
-        const response = await api.put(`/clients/${encodeURIComponent(clientId)}`, {
-          name: profileData.name ?? profileData.full_name ?? this.user.full_name,
-          email: this.user.email,
-          phone: profileData.phone ?? this.user.phone,
-          address,
+        const response = await api.put('/auth/profile', {
+          full_name: profileData.full_name ?? profileData.name ?? this.user?.full_name,
+          phone: profileData.phone ?? this.user?.phone,
+          address_line: profileData.address_line ?? profileData.address ?? this.user?.address_line,
+          city: profileData.city ?? this.user?.city ?? 'San Miguel',
+          department: profileData.department ?? this.user?.department ?? 'San Miguel',
+          reference_point: profileData.reference_point ?? this.user?.reference_point ?? '',
         });
         const updated = unwrapResponse(response);
         if (updated) {
-          this.user = normalizeUser({ ...(this.user || {}), ...updated }, updated);
+          this.user = normalizeUser({ ...(this.user || {}), ...updated });
           localStorage.setItem('user', JSON.stringify(this.user));
         }
         return this.user;
       } catch (err) {
-        this.error = err.message;
+        this.error =
+          err.response?.data?.error?.message ||
+          err.message ||
+          'No se pudo actualizar el perfil.';
         throw err;
       } finally {
         this.loading = false;

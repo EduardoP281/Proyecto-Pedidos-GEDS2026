@@ -41,9 +41,12 @@ const populateFromUser = (user) => {
   if (!user) return;
   fullName.value = user.full_name || '';
   phone.value = user.phone || '';
-  addressLine.value = user.address?.street || '';
-  city.value = user.default_address?.city || '';
-  referencePoint.value = user.default_address?.reference_point || '';
+  addressLine.value =
+    user.default_address?.address_line ||
+    user.address_line ||
+    (typeof user.address === 'string' ? user.address : user.address?.street || '');
+  city.value = user.default_address?.city || user.city || '';
+  referencePoint.value = user.default_address?.reference_point || user.reference_point || '';
 };
 
 onMounted(async () => {
@@ -75,22 +78,20 @@ const saveProfile = async () => {
 
   saving.value = true;
   try {
-    const savedAddress = authStore.user?.address;
-    if (!savedAddress) {
-      throw new Error('No se encontró una dirección completa para actualizar.');
-    }
     await authStore.updateProfile({
       full_name: fullName.value.trim(),
       phone: phone.value.trim(),
-      address: {
-        ...savedAddress,
-        street: addressLine.value.trim(),
-        city: city.value.trim(),
-      },
+      address_line: addressLine.value.trim(),
+      city: city.value.trim(),
+      department: authStore.user?.department || city.value.trim() || 'San Miguel',
+      reference_point: referencePoint.value.trim(),
     });
     successMessage.value = 'Tus datos personales y dirección de entrega fueron actualizados.';
   } catch (err) {
-    errorMessage.value = err.message || 'No se pudo actualizar el perfil.';
+    errorMessage.value =
+      err.response?.data?.error?.message ||
+      err.message ||
+      'No se pudo actualizar el perfil.';
   } finally {
     saving.value = false;
   }
