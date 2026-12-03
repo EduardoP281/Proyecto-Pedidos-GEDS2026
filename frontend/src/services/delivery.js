@@ -24,23 +24,41 @@ export const deliveryService = {
     const list = res.data?.data || res.data || [];
 
     return list.map((order) => {
-      const assignedId = order.driverId ?? order.driver_id ?? order.repartidor_id ?? order.delivery_user_id ?? null;
+      const assignedId =
+        order.driverId ?? order.driver_id ?? order.repartidor_id ?? order.delivery_user_id ?? null;
       const address = order.deliveryAddress ?? order.delivery_address;
+
+      const resolvedAddress =
+        order.direccionEntrega ||
+        order.address_line ||
+        order.direccion ||
+        (typeof address === 'string'
+          ? address
+          : address
+            ? [
+                address.street,
+                address.exteriorNumber,
+                address.interiorNumber,
+                address.neighborhood,
+                address.city,
+                address.state,
+              ]
+                .filter(Boolean)
+                .join(', ')
+            : '');
+
       return {
         ...order,
         id: String(order.id ?? order.order_id),
         estado: (order.estado || order.status || order.status_name || 'CREADO').toUpperCase(),
-        acceptedByMe: Boolean(assignedId && (currentUserId || order.driverId || order.driver_id)),
+        acceptedByMe: Boolean(
+          assignedId && currentUserId && Number(assignedId) === Number(currentUserId)
+        ),
         customer_id: order.customer_id ?? order.clientId,
         customer_name: order.customer_name ?? order.customerName,
-        direccionEntrega: typeof address === 'string'
-          ? address
-          : address
-            ? [address.street, address.exteriorNumber, address.interiorNumber, address.neighborhood, address.city, address.state]
-              .filter(Boolean)
-              .join(', ')
-            : '',
-        telefonoContacto: order.telefonoContacto ?? order.deliveryPhone ?? order.delivery_phone,
+        direccionEntrega: resolvedAddress,
+        telefonoContacto:
+          order.telefonoContacto ?? order.phone ?? order.deliveryPhone ?? order.delivery_phone,
         acceptedAt: order.assignedAt ?? order.assigned_at ?? null,
       };
     });
@@ -54,6 +72,7 @@ export const deliveryService = {
       items: (order?.items || []).map((item) => ({
         ...item,
         product_id: item.product_id ?? item.productId,
+        product_name: item.product_name ?? item.name,
         subtotal: item.subtotal ?? item.lineTotal,
         unit_price: item.unit_price ?? item.unitPrice,
       })),
