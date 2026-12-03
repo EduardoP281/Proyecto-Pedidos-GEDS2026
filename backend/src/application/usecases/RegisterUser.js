@@ -52,10 +52,10 @@ export const registerUserUseCase = async (userData) => {
 
   const address_line = resolveAddressLine(userData);
   const city = String(
-    userData.city || userData.ciudad || userData.address?.city || 'San Miguel'
+    userData.city || userData.ciudad || userData.address?.city || ''
   ).trim();
   const department = String(
-    userData.department || userData.departamento || userData.address?.state || 'San Miguel'
+    userData.department || userData.departamento || userData.address?.state || ''
   ).trim();
   const postal_code = String(
     userData.postal_code || userData.address?.postalCode || ''
@@ -83,7 +83,7 @@ export const registerUserUseCase = async (userData) => {
   const phoneError = validatePhone(phone);
   if (phoneError) throw createDomainError(phoneError, 400);
 
-  if (requestedRoleId === 1 || address_line) {
+  if (address_line) {
     const addressError = validateAddress(address_line);
     if (addressError) throw createDomainError(addressError, 400);
   }

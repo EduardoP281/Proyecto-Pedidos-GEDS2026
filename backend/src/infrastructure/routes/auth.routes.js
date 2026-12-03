@@ -7,6 +7,9 @@ const router = Router();
 router.post('/register', register);
 router.post('/login', login);
 
+router.get('/profile', verifyToken, getProfile);
+router.put('/profile', verifyToken, updateProfile);
+
 router.get('/perfil', verifyToken, getProfile);
 router.put('/perfil', verifyToken, updateProfile);
 
