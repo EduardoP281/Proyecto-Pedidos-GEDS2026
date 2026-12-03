@@ -57,15 +57,21 @@ const fieldErrors = computed(() => {
     email: touched.value.email ? validateEmail(email.value, { strict: true }) : '',
     phone: touched.value.phone ? validatePhone(phone.value) : '',
     addressLine: touched.value.addressLine ? validateAddress(addressLine.value) : '',
-    exteriorNumber: touched.value.exteriorNumber && exteriorNumber.value.trim().length < 1
-      ? 'El número exterior es obligatorio.'
+    exteriorNumber:
+      touched.value.exteriorNumber && exteriorNumber.value.trim().length < 1
+        ? 'El número exterior es obligatorio.'
+        : '',
+    neighborhood: touched.value.neighborhood
+      ? validateLocationText(neighborhood.value, 'La colonia', true)
       : '',
-    neighborhood: touched.value.neighborhood ? validateLocationText(neighborhood.value, 'La colonia', true) : '',
     city: touched.value.city ? validateLocationText(city.value, 'La ciudad o municipio', true) : '',
-    state: touched.value.state ? validateLocationText(state.value, 'El estado o departamento', true) : '',
-    postalCode: touched.value.postalCode && !/^\d{5}$/.test(postalCode.value.trim())
-      ? 'El código postal debe contener cinco dígitos.'
+    state: touched.value.state
+      ? validateLocationText(state.value, 'El estado o departamento', true)
       : '',
+    postalCode:
+      touched.value.postalCode && !/^\d{5}$/.test(postalCode.value.trim())
+        ? 'El código postal debe contener cinco dígitos.'
+        : '',
     referencePoint: touched.value.referencePoint ? validateOptionalNotes(referencePoint.value) : '',
     password: touched.value.password ? validatePassword(password.value, { isLogin: false }) : '',
     confirmPassword: confirmErr,
@@ -119,11 +125,26 @@ const handleRegister = async () => {
 
   try {
     const cleanEmail = email.value.trim().toLowerCase();
+    const cleanFullName = fullname.value.trim();
+    const fullStreet = [
+      addressLine.value.trim(),
+      exteriorNumber.value.trim() ? `#${exteriorNumber.value.trim()}` : '',
+      neighborhood.value.trim(),
+    ]
+      .filter(Boolean)
+      .join(', ');
+
     await authStore.register({
-      name: fullname.value.trim(),
+      full_name: cleanFullName,
+      name: cleanFullName,
       email: cleanEmail,
       phone: phone.value.trim(),
       password: password.value,
+      address_line: fullStreet,
+      city: city.value.trim(),
+      department: state.value.trim(),
+      postal_code: postalCode.value.trim(),
+      reference_point: referencePoint.value.trim(),
       address: {
         street: addressLine.value.trim(),
         exteriorNumber: exteriorNumber.value.trim(),
@@ -131,6 +152,7 @@ const handleRegister = async () => {
         city: city.value.trim(),
         state: state.value.trim(),
         postalCode: postalCode.value.trim(),
+        reference_point: referencePoint.value.trim(),
       },
     });
 
@@ -139,7 +161,10 @@ const handleRegister = async () => {
       query: { registered: '1', email: cleanEmail },
     });
   } catch (error) {
-    errorMessage.value = error.message || 'No se pudo completar el registro.';
+    errorMessage.value =
+      error.response?.data?.error?.message ||
+      error.message ||
+      'No se pudo completar el registro.';
   }
 };
 </script>
@@ -292,14 +317,26 @@ const handleRegister = async () => {
                 <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="exterior_number">
                   Número Exterior *
                 </label>
-                <input id="exterior_number" v-model="exteriorNumber" required @blur="touched.exteriorNumber = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <input
+                  id="exterior_number"
+                  v-model="exteriorNumber"
+                  required
+                  @blur="touched.exteriorNumber = true"
+                  class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm"
+                />
                 <p v-if="fieldErrors.exteriorNumber" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.exteriorNumber }}</p>
               </div>
               <div>
                 <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="neighborhood">
                   Colonia *
                 </label>
-                <input id="neighborhood" v-model="neighborhood" required @blur="touched.neighborhood = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <input
+                  id="neighborhood"
+                  v-model="neighborhood"
+                  required
+                  @blur="touched.neighborhood = true"
+                  class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm"
+                />
                 <p v-if="fieldErrors.neighborhood" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.neighborhood }}</p>
               </div>
             </div>
@@ -333,7 +370,13 @@ const handleRegister = async () => {
                 <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="state">
                   Estado o Departamento *
                 </label>
-                <input id="state" v-model="state" required @blur="touched.state = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <input
+                  id="state"
+                  v-model="state"
+                  required
+                  @blur="touched.state = true"
+                  class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm"
+                />
                 <p v-if="fieldErrors.state" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.state }}</p>
               </div>
 
@@ -341,7 +384,15 @@ const handleRegister = async () => {
                 <label class="block text-xs font-semibold uppercase tracking-wide text-on-surface-variant mb-1" for="postal_code">
                   Código Postal (5 dígitos) *
                 </label>
-                <input id="postal_code" v-model="postalCode" inputmode="numeric" pattern="[0-9]{5}" required @blur="touched.postalCode = true" class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm">
+                <input
+                  id="postal_code"
+                  v-model="postalCode"
+                  inputmode="numeric"
+                  pattern="[0-9]{5}"
+                  required
+                  @blur="touched.postalCode = true"
+                  class="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2.5 text-sm"
+                />
                 <p v-if="fieldErrors.postalCode" class="mt-1 text-xs font-medium text-error">{{ fieldErrors.postalCode }}</p>
               </div>
 

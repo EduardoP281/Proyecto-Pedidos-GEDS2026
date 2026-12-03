@@ -9,7 +9,34 @@ import {
 
 export const register = async (req, res, next) => {
   try {
-    const result = await registerUserUseCase(req.body);
+    const body = req.body || {};
+    const full_name = String(
+      body.full_name || body.fullName || body.nombre || body.name || ''
+    ).trim();
+
+    const normalizedPayload = {
+      ...body,
+      full_name,
+      name: full_name,
+      address_line:
+        body.address_line ||
+        body.direccionEntrega ||
+        (typeof body.address === 'string'
+          ? body.address
+          : [
+              body.address?.street,
+              body.address?.exteriorNumber ? `#${body.address.exteriorNumber}` : '',
+              body.address?.neighborhood,
+            ]
+              .filter(Boolean)
+              .join(', ')),
+      city: body.city || body.address?.city || '',
+      department: body.department || body.address?.state || '',
+      postal_code: body.postal_code || body.address?.postalCode || '',
+      reference_point: body.reference_point || body.address?.reference_point || '',
+    };
+
+    const result = await registerUserUseCase(normalizedPayload);
     return res.status(201).json({ success: true, data: result });
   } catch (error) {
     return next(error);
