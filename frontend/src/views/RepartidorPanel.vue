@@ -52,7 +52,14 @@ const fetchOrders = async (silent = false) => {
   actionError.value = '';
 
   try {
-    orders.value = await deliveryService.getOrders(authStore.user?.user_id);
+    const fetched = await deliveryService.getOrders(authStore.user?.user_id);
+    orders.value = fetched;
+    // Precargar ítems si ya vienen incluidos desde el backend
+    for (const ord of fetched) {
+      if (Array.isArray(ord.items) && ord.items.length > 0) {
+        orderDetailsMap.value[ord.id] = ord.items;
+      }
+    }
     lastSyncAt.value = new Date().toLocaleTimeString();
   } catch (err) {
     actionError.value = err.message || 'No se pudieron sincronizar los pedidos.';
@@ -84,7 +91,7 @@ const toggleOrderItems = async (orderId) => {
     return;
   }
   expandedOrderId.value = orderId;
-  if (!orderDetailsMap.value[orderId]) {
+  if (!orderDetailsMap.value[orderId] || orderDetailsMap.value[orderId].length === 0) {
     loadingDetailsId.value = orderId;
     try {
       const detail = await deliveryService.getOrderDetails(orderId);
@@ -327,14 +334,22 @@ onUnmounted(() => {
             <span class="material-symbols-outlined text-base text-primary shrink-0">location_on</span>
             <div>
               <span class="font-semibold text-on-surface-variant">Dirección:</span>
-              <p class="font-medium text-on-surface">{{ order.direccionEntrega || 'Sin dirección especificada' }}</p>
+              <p class="font-medium text-on-surface">
+                {{
+                  order.direccionEntrega ||
+                  order.address_line ||
+                  order.direccion ||
+                  order.deliveryAddress?.street ||
+                  'Sin dirección especificada'
+                }}
+              </p>
             </div>
           </div>
           <div class="flex items-start gap-2">
             <span class="material-symbols-outlined text-base text-secondary shrink-0">call</span>
             <div>
               <span class="font-semibold text-on-surface-variant">Teléfono:</span>
-              <p class="font-medium text-on-surface">{{ order.telefonoContacto || 'N/A' }}</p>
+              <p class="font-medium text-on-surface">{{ order.telefonoContacto || order.phone || 'N/A' }}</p>
             </div>
           </div>
         </div>
@@ -352,14 +367,14 @@ onUnmounted(() => {
 
           <div v-if="expandedOrderId === order.id" class="mt-2 rounded-xl border border-outline-variant/40 bg-surface p-3 text-xs">
             <div v-if="loadingDetailsId === order.id" class="text-on-surface-variant">Cargando ítems...</div>
-            <ul v-else-if="orderDetailsMap[order.id]?.length" class="space-y-1.5">
+            <ul v-else-if="(orderDetailsMap[order.id] || order.items)?.length" class="space-y-1.5">
               <li
-                v-for="(item, idx) in orderDetailsMap[order.id]"
+                v-for="(item, idx) in (orderDetailsMap[order.id] || order.items)"
                 :key="idx"
                 class="flex items-center justify-between border-b border-outline-variant/20 pb-1 last:border-0 last:pb-0"
               >
                 <span class="font-medium text-on-surface">
-                  Producto #{{ item.product_id }} &times; {{ item.quantity }}
+                  {{ item.product_name || item.name || `Producto #${item.product_id}` }} &times; {{ item.quantity }}
                 </span>
                 <span class="font-semibold text-on-surface">
                   ${{ Number(item.subtotal || item.unit_price * item.quantity || 0).toFixed(2) }}

@@ -92,7 +92,7 @@ export const createOrder = async (req, res, next) => {
     let address_id = body.address_id ?? null;
     const rawAddress = String(body.direccionEntrega || body.address_line || body.direccion || '').trim();
     const rawPhone = String(body.telefonoContacto || body.phone || '').trim();
-    const rawNotes = String(body.notes || '').trim();
+    const rawNotes = String(body.notes || body.notas || '').trim();
 
     if (rawNotes && containsTestString(rawNotes)) {
       throw createDomainError('Las notas del pedido no pueden contener cadenas de prueba.');
@@ -105,14 +105,15 @@ export const createOrder = async (req, res, next) => {
       const phoneErr = validatePhone(rawPhone || user.phone);
       if (phoneErr) throw createDomainError(phoneErr);
 
-      const city = String(body.city || 'San Salvador').trim();
-      const department = String(body.department || 'San Salvador').trim();
+      const city = String(body.city || body.deliveryAddress?.city || 'San Miguel').trim();
+      const department = String(body.department || 'San Miguel').trim();
+      const referencePoint = String(body.reference_point || body.deliveryAddress?.reference_point || '').trim();
       const phoneToSave = rawPhone || user.phone;
 
       const [addressResult] = await pool.execute(
         `INSERT INTO customer_addresses (user_id, address_line, city, department, postal_code, reference_point, is_default)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [customer_id, rawAddress, city, department, body.postal_code || '', body.reference_point || '', 1]
+        [customer_id, rawAddress, city, department, body.postal_code || '', referencePoint, 1]
       );
 
       address_id = addressResult.insertId;
@@ -232,7 +233,8 @@ export const getAllOrders = async (req, res, next) => {
        ORDER BY o.created_at DESC`
     );
 
-    return res.status(200).json({ success: true, data: rows.map(mapOrderRow) });
+    const mapped = await attachItemsToOrders(rows.map(mapOrderRow));
+    return res.status(200).json({ success: true, data: mapped });
   } catch (err) {
     return next(err);
   }

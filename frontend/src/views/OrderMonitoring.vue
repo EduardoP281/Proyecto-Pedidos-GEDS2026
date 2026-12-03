@@ -328,7 +328,7 @@ onUnmounted(() => {
         >
           <tr>
             <th class="p-4">Orden</th>
-            <th class="p-4">Cliente y Entrega</th>
+            <th class="p-4">Cliente, Entrega y Productos</th>
             <th class="p-4">Total</th>
             <th class="p-4">Estado Actual</th>
             <th class="p-4">Acción (Máquina de Estados)</th>
@@ -352,16 +352,38 @@ onUnmounted(() => {
               </p>
             </td>
 
-            <td class="p-4 align-top space-y-1">
+            <td class="p-4 align-top space-y-1.5">
               <p v-if="ord.customer_name || ord.cliente_nombre" class="font-bold text-slate-800">
                 {{ ord.customer_name || ord.cliente_nombre }}
               </p>
               <p class="font-medium text-slate-700">
-                {{ ord.direccionEntrega || 'Sin dirección registrada' }}
+                {{ ord.direccionEntrega || ord.address_line || 'Sin dirección registrada' }}
               </p>
               <p class="text-xs text-slate-500">
                 Tel: <span class="font-semibold">{{ ord.telefonoContacto || 'Sin teléfono' }}</span>
               </p>
+
+              <!-- Lista de productos incluidos en el pedido -->
+              <div v-if="ord.items && ord.items.length" class="pt-2 mt-2 border-t border-slate-100">
+                <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                  Productos pedidos:
+                </p>
+                <ul class="space-y-1 text-xs text-slate-700">
+                  <li
+                    v-for="(item, idx) in ord.items"
+                    :key="idx"
+                    class="flex items-center justify-between gap-3 rounded-md bg-slate-50 px-2 py-1"
+                  >
+                    <span>
+                      {{ item.product_name || item.name || `Producto #${item.product_id}` }}
+                      <strong class="text-slate-900">&times; {{ item.quantity }}</strong>
+                    </span>
+                    <span class="font-semibold text-slate-600">
+                      ${{ Number(item.subtotal || item.unit_price * item.quantity || 0).toFixed(2) }}
+                    </span>
+                  </li>
+                </ul>
+              </div>
             </td>
 
             <td class="p-4 align-top">
