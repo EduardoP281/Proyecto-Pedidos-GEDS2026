@@ -6,7 +6,7 @@ export const ordersService = {
   },
 
   async getMyOrders() {
-    const response = await api.get('/orders');
+    const response = await api.get('/orders/my');
     const orders = response.data?.data;
     if (Array.isArray(orders)) {
       response.data.data = orders.map((order) => ({
@@ -24,7 +24,6 @@ export const ordersService = {
   getOrderById(id) {
     return api.get(`/orders/${id}`);
   },
-
 
   getAllOrders(filters = {}) {
     return api.get('/orders', { params: filters });
