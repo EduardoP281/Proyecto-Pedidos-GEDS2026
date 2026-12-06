@@ -67,6 +67,8 @@ const logout = () => {
 };
 
 const checkApiStatus = async () => {
+  if (!showDashboard.value || document.hidden) return;
+
   const start = performance.now();
   try {
     const res = await api.get('/products', { skipTelemetry: true });
@@ -86,6 +88,19 @@ const checkApiStatus = async () => {
   }
 };
 
+const startHealthPolling = () => {
+  if (pingInterval) return;
+  checkApiStatus();
+  pingInterval = setInterval(checkApiStatus, 15000);
+};
+
+const stopHealthPolling = () => {
+  if (pingInterval) {
+    clearInterval(pingInterval);
+    pingInterval = null;
+  }
+};
+
 const handleNotificationClick = (notif) => {
   notifications.markRead(notif.id);
   notifDropdownOpen.value = false;
@@ -99,6 +114,18 @@ const handleNotificationClick = (notif) => {
 };
 
 watch(
+  showDashboard,
+  (inDashboard) => {
+    if (inDashboard) {
+      startHealthPolling();
+    } else {
+      stopHealthPolling();
+    }
+  },
+  { immediate: true }
+);
+
+watch(
   () => authStore.token,
   (newToken) => {
     if (newToken) {
@@ -110,15 +137,13 @@ watch(
 );
 
 onMounted(() => {
-  checkApiStatus();
-  pingInterval = setInterval(checkApiStatus, 10000);
   if (authStore.token) {
     notifications.initRealtime(authStore.token, authStore.user);
   }
 });
 
 onUnmounted(() => {
-  if (pingInterval) clearInterval(pingInterval);
+  stopHealthPolling();
   notifications.disconnect();
 });
 
