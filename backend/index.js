@@ -1,22 +1,29 @@
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import apiRoutes from './src/infrastructure/routes/index.routes.js';
+import errorHandler from './src/infrastructure/middlewares/error.middleware.js';
+import { initWebSocketServer } from './src/infrastructure/websocket/socketServer.js';
 
-// carga de variables
 dotenv.config();
 
 const app = express();
 
-app.use(cors()); // conexion de cors con vue
-app.use(express.json()); // uso de json
+app.use(cors());
+app.use(express.json());
 
 app.get('/api/test', (req, res) => {
-    res.json({ message: 'El backend de Node.js funciona correctamente' });
+  res.json({ message: 'El backend de Node.js funciona correctamente' });
 });
 
-// configuración del puerto para local y railway
-const PORT = process.env.PORT || 3000;
+app.use('/api', apiRoutes);
+app.use(errorHandler);
 
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Servidor backend corriendo en http://localhost:${PORT}`);
+const PORT = process.env.PORT || 3000;
+const server = http.createServer(app);
+initWebSocketServer(server);
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Servidor backend y WebSocket corriendo en http://localhost:${PORT}`);
 });
